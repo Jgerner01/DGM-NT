@@ -332,6 +332,12 @@ impl Updater {
         }
     }
 
+    /// Fenster öffnen und suchen (Befehlsschicht, Palette).
+    pub fn open_and_search(&mut self, ctx: &egui::Context) {
+        self.open = true;
+        self.search(ctx);
+    }
+
     /// Menüeintrag „Nach Updates suchen …“
     pub fn menu_entry(&mut self, ui: &mut egui::Ui) {
         if ui.button("Nach Updates suchen …").clicked() {

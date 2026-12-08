@@ -6,6 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod cmd;
+mod icons;
+mod shell;
+mod texts;
+
+use cmd::{Avail, Cmd};
 use egui::{Align2, Color32, FontId, Key, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -499,6 +505,7 @@ pub struct DgmApp {
     show_help: bool,
     show_about: bool,
     updater: crate::update::Updater,
+    shell: shell::ShellState,
     confirm: Option<Confirm>,
     blink: Option<(usize, Instant)>,
     // screenshot mode
@@ -590,6 +597,7 @@ impl DgmApp {
             show_help: false,
             show_about: false,
             updater: crate::update::Updater::default(),
+            shell: Default::default(),
             confirm: None,
             blink: None,
             screenshot,
@@ -5014,13 +5022,9 @@ impl eframe::App for DgmApp {
             let params = self.project.as_ref().map(|p| p.st.params.clone()).unwrap_or_default();
             self.cmp.update(self.project.as_ref(), self.surf_id, &params);
         }
-        egui::Panel::top("menu").show(ui, |ui| {
-            self.menu_bar(ui);
-            self.toolbar(ui);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("side").resizable(true).default_size(230.0).show(ui, |ui| self.side_panel(ui));
+        self.shell_ui(ui);
         egui::CentralPanel::no_frame().show(ui, |ui| self.map_ui(ui));
+        self.shell_overlay(&ctx);
         self.dialogs(&ctx);
         self.notice_window(&ctx);
         self.dxfz_window(&ctx);
