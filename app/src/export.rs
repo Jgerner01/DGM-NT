@@ -16,6 +16,69 @@ use crate::scene::*;
 use crate::tin::Surface;
 use crate::view3d::ProjQuad;
 
+/// Linienbreite der DXF-Zeichnungen im PDF (mm)
+const DRAWING_LINE_MM: f64 = 0.18;
+/// Deckkraft ausgefüllter Flächen der DXF-Zeichnungen (wie auf dem Bildschirm)
+pub const DRAWING_FILL_ALPHA: f64 = 0.45;
+/// Texte unter dieser Höhe (mm auf dem Papier) sind nicht lesbar und entfallen
+const DRAWING_MIN_TEXT_MM: f64 = 0.25;
+/// Radius eines Punktes der DXF-Zeichnung (mm)
+const DRAWING_POINT_MM: f64 = 0.3;
+/// Stützstellen eines Vollkreises
+const CIRCLE_SEGMENTS: usize = 72;
+
+/// Elemente geladener DXF-Zeichnungen (nur gewählte Unterlayer) in die Szene übernehmen, jeder Unterlayer
+/// als eigene PDF-Ebene „DXF <Datei>: <Layer>“. `drawings`: (Zeichnung, Layer sichtbar, Dateiname).
+/// Gibt die Zahl der übernommenen Elemente zurück.
+pub fn push_drawings(sc: &mut Scene, drawings: &[(crate::dxf_layer::Drawing, Vec<bool>, String)], scale_n: f64) -> usize {
+    use crate::dxf_layer::{arc_points, Geom};
+    let k = scale_n / 1000.0; // m je mm Papier
+    let mut count = 0;
+    for (d, vis, stem) in drawings {
+        for it in &d.items {
+            if !vis.get(it.layer).copied().unwrap_or(true) {
+                continue;
+            }
+            let name = d.layers.get(it.layer).map(|l| l.name.as_str()).unwrap_or("0");
+            let layer = sc.add_layer(format!("DXF {}: {}", stem, name));
+            let (rgb, cad) = (it.rgb, it.aci);
+            let line = |pts: Vec<P2>, closed: bool| Item::Line { layer, rgb, cad, w_mm: DRAWING_LINE_MM, pts, z: 0.0, closed, dash: false };
+            match &it.geom {
+                Geom::Poly { pts, closed } => sc.items.push(line(pts.clone(), *closed)),
+                Geom::Fill { pts, tris } => {
+                    let idx: Vec<u32> = tris.iter().flat_map(|t| t.iter().map(|&i| i as u32)).collect();
+                    let at = sc.items.len();
+                    sc.items.push(Item::Mesh { layer, pos: pts.clone(), col: vec![rgb; pts.len()], idx });
+                    sc.alpha_runs.push((at, at + 1, DRAWING_FILL_ALPHA));
+                }
+                Geom::Circle { c, r } => {
+                    let pts: Vec<P2> = (0..CIRCLE_SEGMENTS).map(|i| {
+                        let a = std::f64::consts::TAU * i as f64 / CIRCLE_SEGMENTS as f64;
+                        [c[0] + r * a.cos(), c[1] + r * a.sin()]
+                    }).collect();
+                    sc.items.push(line(pts, true));
+                }
+                Geom::Arc { c, r, a0, a1 } => sc.items.push(line(arc_points(*c, *r, *a0, *a1), false)),
+                Geom::Point(p) => sc.items.push(Item::Circle { layer, rgb, cad, c: *p, r_mm: DRAWING_POINT_MM }),
+                Geom::Text { pos, h, rot, ax, ay, text } => {
+                    let h_mm = h / k;
+                    if h_mm < DRAWING_MIN_TEXT_MM {
+                        continue;
+                    }
+                    for (i, l) in text.lines().enumerate() {
+                        // weitere Zeilen eines MTEXT unter die erste (Zeilenabstand 1,5 × Höhe)
+                        let (s, c) = rot.to_radians().sin_cos();
+                        let dy = i as f64 * h * 1.5;
+                        sc.items.push(Item::Text { layer, rgb, cad, pos: [pos[0] + s * dy, pos[1] - c * dy], h_mm, rot_deg: *rot, ax: *ax, ay: *ay, text: l.to_string(), halo: false });
+                    }
+                }
+            }
+            count += 1;
+        }
+    }
+    count
+}
+
 /// Alles, was die Szene aus der Bildschirmdarstellung braucht.
 pub struct Input<'a> {
     pub project: &'a Project,
@@ -850,9 +913,25 @@ pub fn render_pdf_ext(sc: &Scene, sheet: &Sheet, origin: P2, n: f64, project: &s
     c.clip_rect(ax, ay, aw, ah);
     c.set_mono(mono);
     c.set_font(font.cloned());
-    let names: &[&str] = if sc.names.is_empty() { &LAYER_NAMES } else { sc.names };
-    for it in &sc.items {
-        c.layer(names.get(it.layer() as usize).copied());
+    // Hintergrundbilder zuerst, je in einer eigenen PDF-Ebene
+    for im in &sc.images {
+        let (x0, y0) = tr([im.bounds[0], im.bounds[1]]);
+        let (x1, y1) = tr([im.bounds[2], im.bounds[3]]);
+        c.layer(Some(&im.name));
+        c.opacity(im.opacity);
+        c.image(x0, y0, x1 - x0, y1 - y0, im.width, im.height, &im.rgb, im.alpha.as_deref());
+    }
+    c.opacity(1.0);
+    // Deckkraft je Element aus den Bereichen
+    let mut alpha_of = vec![1.0f64; sc.items.len()];
+    for &(a, b, al) in &sc.alpha_runs {
+        for v in alpha_of.iter_mut().take(b.min(sc.items.len())).skip(a) {
+            *v = al;
+        }
+    }
+    for (ii, it) in sc.items.iter().enumerate() {
+        c.layer(sc.layer_name(it.layer()));
+        c.opacity(alpha_of[ii]);
         match it {
             Item::Line { rgb, w_mm, pts, closed, dash, .. } => {
                 let v: Vec<(f64, f64)> = pts.iter().map(|&q| tr(q)).collect();
@@ -876,6 +955,7 @@ pub fn render_pdf_ext(sc: &Scene, sheet: &Sheet, origin: P2, n: f64, project: &s
             }
         }
     }
+    c.opacity(1.0);
     c.layer(None);
     c.restore();
     c.set_mono(false);

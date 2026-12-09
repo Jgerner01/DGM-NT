@@ -35,6 +35,10 @@ pub struct View3d {
     /// Wasserflächen, die im Modell mit gezeichnet werden
     pub waters: Vec<WaterShape>,
     pub water_rgb: [u8; 3],
+    /// Index des Hintergrundbildes (GeoTIFF), das auf das Gitter gelegt wird; `None` = Höhenfarben
+    pub tex_sel: Option<usize>,
+    /// das gewählte Bild (wird vom Programm je Bild gesetzt)
+    pub texture: Option<std::sync::Arc<crate::ortho::Raster>>,
 }
 
 /// Wasserfläche für die 3D-Darstellung: Umriss (x, y) und Ausgleichungsebene
@@ -130,7 +134,7 @@ pub fn frame_geom(rect: Rect, sheet: &Sheet) -> FrameGeom {
 
 impl Default for View3d {
     fn default() -> Self {
-        View3d { azimuth: 0.6, elevation: 0.55, exaggeration: 2.0, zoom: 1.0, mesh_width: 0.0, shaded: true, wire: true, grid: None, grid_key: (0.0, 0), pan: (0.0, 0.0), view_size: Vec2::ZERO, frame: None, waters: Vec::new(), water_rgb: crate::water::DEFAULT_WATER_RGB }
+        View3d { azimuth: 0.6, elevation: 0.55, exaggeration: 2.0, zoom: 1.0, mesh_width: 0.0, shaded: true, wire: true, grid: None, grid_key: (0.0, 0), pan: (0.0, 0.0), view_size: Vec2::ZERO, frame: None, waters: Vec::new(), water_rgb: crate::water::DEFAULT_WATER_RGB, tex_sel: None, texture: None }
     }
 }
 
@@ -309,6 +313,36 @@ impl View3d {
     }
 }
 
+/// Mittlere Bildfarbe über dem Rasterfeld (linke untere Ecke x0, y0, Kantenlänge `step`); `None` ohne Bilddaten.
+/// Ist das Feld größer als ein Bildpunkt, wird ein Gitter von Stichproben gemittelt.
+fn sample_cell(r: &crate::ortho::Raster, x0: f64, y0: f64, step: f64) -> Option<Color32> {
+    let n = ((step / r.px.max(1e-9)).ceil() as usize).clamp(1, 4);
+    let (mut sum, mut cnt) = ([0u32; 3], 0u32);
+    for a in 0..n {
+        for b in 0..n {
+            let x = x0 + (a as f64 + 0.5) / n as f64 * step;
+            let y = y0 + (b as f64 + 0.5) / n as f64 * step;
+            let (fx, fy) = ((x - r.bounds[0]) / r.px, (r.bounds[3] - y) / r.py);
+            if fx < 0.0 || fy < 0.0 {
+                continue;
+            }
+            let (ix, iy) = (fx as usize, fy as usize);
+            if ix >= r.width || iy >= r.height {
+                continue;
+            }
+            let o = (iy * r.width + ix) * 4;
+            if r.rgba[o + 3] == 0 {
+                continue;
+            }
+            for c in 0..3 {
+                sum[c] += r.rgba[o + c] as u32;
+            }
+            cnt += 1;
+        }
+    }
+    (cnt > 0).then(|| Color32::from_rgb((sum[0] / cnt) as u8, (sum[1] / cnt) as u8, (sum[2] / cnt) as u8))
+}
+
 /// Ein Rasterfeld in Blattkoordinaten: Ecken (u nach rechts, v nach unten, in m, um die Modellmitte) und Farbe.
 pub struct ProjQuad {
     pub p: [(f64, f64); 4],
@@ -391,7 +425,9 @@ impl View3d {
                 });
                 let dep = proj((xs[0] + xs[1]) * 0.5, (ys[0] + ys[1]) * 0.5, zs.iter().sum::<f64>() * 0.25).2;
                 let shade = shade_of(-((zs[1] - zs[0]) + (zs[2] - zs[3])) * 0.5 * ex / g.step, -((zs[3] - zs[0]) + (zs[2] - zs[1])) * 0.5 * ex / g.step);
-                let base = if self.shaded { height_color((zs.iter().sum::<f64>() * 0.25 - zr.0) / (zr.1 - zr.0).max(1e-9)) } else { Color32::WHITE };
+                let base = if let Some(c) = self.texture.as_deref().and_then(|r| sample_cell(r, xs[0], ys[0], g.step)) {
+                    c
+                } else if self.shaded { height_color((zs.iter().sum::<f64>() * 0.25 - zr.0) / (zr.1 - zr.0).max(1e-9)) } else { Color32::WHITE };
                 items.push((dep, ProjQuad { p, rgb: lit(base, shade), water: false, cell: Some((i, j)) }));
             }
         }
@@ -452,5 +488,57 @@ mod tests {
         for v in &m.vertices {
             assert!((v.pos.x - 10.05).abs() <= 0.06 && (v.pos.y - 10.0).abs() <= WIRE_W * 0.5 + 1e-4, "{:?}", v.pos);
         }
+    }
+}
+
+#[cfg(test)]
+mod texture_tests {
+    use super::*;
+    use crate::ortho::Raster;
+
+    fn raster() -> Raster {
+        // 4 × 4 Bildpunkte à 1 m, linke Hälfte rot, rechte grün, unterste Zeile ohne Bilddaten
+        let mut rgba = vec![0u8; 4 * 4 * 4];
+        for y in 0..3 {
+            for x in 0..4 {
+                let o = (y * 4 + x) * 4;
+                let c = if x < 2 { [255, 0, 0] } else { [0, 255, 0] };
+                rgba[o..o + 3].copy_from_slice(&c);
+                rgba[o + 3] = 255;
+            }
+        }
+        Raster { width: 4, height: 4, rgba, bounds: [100.0, 200.0, 104.0, 204.0], px: 1.0, py: 1.0, unit_to_meters: 1.0, keys: None, coarsen: 1.0 }
+    }
+
+    #[test]
+    fn cell_color_comes_from_the_image() {
+        let r = raster();
+        assert_eq!(sample_cell(&r, 100.0, 202.0, 1.0), Some(Color32::from_rgb(255, 0, 0)));
+        assert_eq!(sample_cell(&r, 103.0, 202.0, 1.0), Some(Color32::from_rgb(0, 255, 0)));
+        // Feld über beiden Hälften: Mittel
+        let m = sample_cell(&r, 101.0, 202.0, 2.0).unwrap();
+        assert!(m.r() > 100 && m.g() > 100, "{:?}", m);
+        // außerhalb und ohne Bilddaten (unterste Zeile = y 200..201)
+        assert_eq!(sample_cell(&r, 50.0, 50.0, 1.0), None);
+        assert_eq!(sample_cell(&r, 100.0, 200.0, 1.0), None);
+    }
+
+    /// Erzeugt ein Test-GeoTIFF für die Bildschirmfoto-Prüfung: DGMNT_TEST_TIF=<Pfad> cargo test make_test_tif -- --ignored
+    #[test]
+    #[ignore]
+    fn make_test_tif() {
+        let Ok(path) = std::env::var("DGMNT_TEST_TIF") else { return };
+        let (w, h) = (300usize, 300usize);
+        let mut rgba = vec![255u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                let check = ((x / 20) + (y / 20)) % 2 == 0;
+                let c = if check { [230, 190, 60] } else { [50, 120, 200] };
+                rgba[o..o + 3].copy_from_slice(&c);
+            }
+        }
+        let r = Raster { width: w, height: h, rgba, bounds: [729750.0, 215750.0, 730050.0, 216050.0], px: 1.0, py: 1.0, unit_to_meters: 1.0, keys: None, coarsen: 1.0 };
+        crate::ortho::save_geotiff(&r, std::path::Path::new(&path)).unwrap();
     }
 }

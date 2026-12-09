@@ -1119,7 +1119,23 @@ impl DgmApp {
         let (_, _, aw, ah) = sheet.area();
         let (ox, oy) = self.view.to_world(rect, area.left_bottom());
         let region = [ox, oy, ox + aw * n / 1000.0, oy + ah * n / 1000.0];
-        let Some(sc) = self.export_scene(region, n, false, true) else { return };
+        let Some(mut sc) = self.export_scene(region, n, false, true) else { return };
+        // aktive Ebenen wie auf dem Bildschirm: Hintergrundbilder (unter dem Modell, mit der eingestellten
+        // Transparenz) und die gewählten Unterlayer der DXF-Zeichnungen (über dem Modell)
+        let n_model = sc.items.len();
+        sc.images = self.bg_export_images(region, n);
+        let model_alpha = self.model_opacity() as f64;
+        if !sc.images.is_empty() && model_alpha < 1.0 {
+            sc.alpha_runs.push((0, n_model, model_alpha));
+        }
+        let drawings = self.dxf_layers_for_export(region);
+        let drawn = export::push_drawings(&mut sc, &drawings, n);
+        let mut notes: Vec<(String, bool)> = sc.images.iter().map(|i| (i.name.clone(), false)).collect();
+        notes.extend(drawings.iter().filter(|(d, v, _)| d.items.iter().any(|it| v.get(it.layer).copied().unwrap_or(true))).map(|(_, _, stem)| (format!("DXF-Zeichnung {}", stem), false)));
+        if !notes.is_empty() {
+            sc.legend.blocks.push(crate::scene::Block::Lines(notes));
+        }
+        let _ = drawn;
         let Some(pr) = &self.project else { return };
         let bytes = export::render_pdf(&sc, &sheet, [ox, oy], n, &pr.st.params, &pr.st.name);
         self.status = match std::fs::write(path, bytes) {
@@ -1159,6 +1175,39 @@ impl DgmApp {
         s
     }
 
+    /// Auswahlliste „Bild“ im Gittermodell: eines der geladenen GeoTIFFs (Hintergrundbilder) färbt die Gitterfelder.
+    fn texture_picker_3d(&mut self, ui: &mut Ui) {
+        let n = self.bg.layers.len();
+        // Auswahl prüfen: Bild könnte inzwischen entfernt worden sein
+        if self.v3d.tex_sel.is_some_and(|i| i >= n) {
+            self.v3d.tex_sel = None;
+        }
+        let label = match self.v3d.tex_sel {
+            Some(i) => self.bg.layers[i].name.clone(),
+            None => "Höhenfarben".to_string(),
+        };
+        let mut sel = self.v3d.tex_sel;
+        // Testhaken für Bildschirmfotos: DGMNT_TEST_TEX=1 wählt das erste Bild
+        if sel.is_none() && n > 0 && std::env::var_os("DGMNT_TEST_TEX").is_some() {
+            sel = Some(0);
+        }
+        ui.add_enabled_ui(n > 0, |ui| {
+            egui::ComboBox::from_id_salt("tex3d")
+                .selected_text(format!("Bild: {}", label))
+                .width(190.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut sel, None, "keines (Höhenfarben)");
+                    for (i, l) in self.bg.layers.iter().enumerate() {
+                        ui.selectable_value(&mut sel, Some(i), &l.name);
+                    }
+                })
+                .response
+                .on_hover_text(if n > 0 { "GeoTIFF auf die Gitterfelder legen" } else { "Zuerst ein Hintergrundbild (GeoTIFF) laden" });
+        });
+        self.v3d.tex_sel = sel;
+        self.v3d.texture = sel.map(|i| self.bg.layers[i].raster.clone());
+    }
+
     /// Vektorbasierte PDF-Datei des Gittermodells in der aktuellen Ansicht.
     fn export_pdf_3d(&mut self, path: &Path, zr: (f64, f64)) {
         let sheet = self.sheet3d();
@@ -1174,7 +1223,7 @@ impl DgmApp {
             azimuth_deg: (self.v3d.azimuth as f64).to_degrees(),
             elevation_deg: (self.v3d.elevation as f64).to_degrees(),
             zr,
-            shaded: self.v3d.shaded,
+            shaded: self.v3d.shaded && self.v3d.texture.is_none(),
             water: (!self.v3d.waters.is_empty()).then(|| (self.v3d.water_rgb, self.v3d.waters.len())),
         };
         let legend = export::legend_3d(&info);
@@ -4930,6 +4979,7 @@ impl DgmApp {
                     }
                     ui.checkbox(&mut self.v3d.shaded, "farbig");
                     ui.checkbox(&mut self.v3d.wire, "Gitter");
+                    self.texture_picker_3d(ui);
                     ui.checkbox(&mut self.settings.layers.water, "Wasser");
                     if ui.button("PDF…").on_hover_text("Gittermodell als vektorbasierte PDF-Datei ausgeben").clicked() {
                         self.print3d.open = true;

@@ -89,6 +89,50 @@ pub struct Scene {
     pub legend: Legend,
     /// eigene Ebenennamen (Index = `layer`); leer = `LAYER_NAMES`
     pub names: &'static [&'static str],
+    /// weitere Ebenennamen ab Index `names.len()` (DXF-Zeichnungen mit ihren Unterlayern)
+    pub extra_names: Vec<String>,
+    /// Hintergrundbilder, unter allen Elementen gezeichnet
+    pub images: Vec<Image>,
+    /// Deckkraft einzelner Elementbereiche: (erstes Element, letztes Element + 1, Deckkraft 0..1)
+    pub alpha_runs: Vec<(usize, usize, f64)>,
+}
+
+/// Rasterbild mit Lage in Weltkoordinaten für die PDF-Ausgabe.
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub name: String,
+    pub width: usize,
+    pub height: usize,
+    /// RGB, zeilenweise von oben (Norden) nach unten
+    pub rgb: Vec<u8>,
+    /// Deckkraft je Bildpunkt (0 = keine Bilddaten); `None` = überall deckend
+    pub alpha: Option<Vec<u8>>,
+    /// Außenkanten [x links, y unten, x rechts, y oben] in m
+    pub bounds: [f64; 4],
+    /// Gesamtdeckkraft 0..1
+    pub opacity: f64,
+}
+
+impl Scene {
+    /// Name der PDF-Ebene zu einem Ebenenindex.
+    pub fn layer_name(&self, layer: u8) -> Option<&str> {
+        let base: &[&str] = if self.names.is_empty() { &LAYER_NAMES } else { self.names };
+        let i = layer as usize;
+        base.get(i).copied().or_else(|| self.extra_names.get(i - base.len()).map(|s| s.as_str()))
+    }
+
+    /// Neue Ebene mit `name` anlegen und ihren Index liefern (bei Überlauf die letzte Ebene).
+    pub fn add_layer(&mut self, name: String) -> u8 {
+        let base = if self.names.is_empty() { LAYER_NAMES.len() } else { self.names.len() };
+        if let Some(k) = self.extra_names.iter().position(|n| *n == name) {
+            return (base + k) as u8;
+        }
+        if base + self.extra_names.len() >= u8::MAX as usize {
+            return (base + self.extra_names.len() - 1) as u8;
+        }
+        self.extra_names.push(name);
+        (base + self.extra_names.len() - 1) as u8
+    }
 }
 
 impl Item {

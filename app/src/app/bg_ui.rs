@@ -413,6 +413,66 @@ impl DgmApp {
         }
     }
 
+    /// Sichtbare Hintergrundbilder für die PDF-Ausgabe: auf den Druckausschnitt `region` zugeschnitten und
+    /// auf etwa 200 dpi bei Maßstab 1:`scale_n` verkleinert (Blockmittel), mit der Bildtransparenz der Einstellungen.
+    pub(super) fn bg_export_images(&self, region: [f64; 4], scale_n: f64) -> Vec<crate::scene::Image> {
+        const DPI: f64 = 200.0;
+        const MAX_SIDE: usize = 4000;
+        let mut out = Vec::new();
+        if !self.bg_phase_ok() {
+            return out;
+        }
+        let opacity = 1.0 - self.settings.bg_image_transp as f64 / TRANSP_MAX as f64;
+        if opacity <= 0.0 {
+            return out;
+        }
+        let target_m = scale_n / 1000.0 * 25.4 / DPI;
+        for l in self.bg.layers.iter().filter(|l| l.visible) {
+            let r = &*l.raster;
+            let b = r.bounds;
+            let w = [b[0].max(region[0]), b[1].max(region[1]), b[2].min(region[2]), b[3].min(region[3])];
+            if w[2] <= w[0] || w[3] <= w[1] || r.width == 0 || r.height == 0 {
+                continue;
+            }
+            // Bildpunktbereich des Ausschnitts (Zeile 0 = Norden)
+            let x0 = (((w[0] - b[0]) / r.px).floor().max(0.0) as usize).min(r.width - 1);
+            let x1 = (((w[2] - b[0]) / r.px).ceil() as usize).clamp(x0 + 1, r.width);
+            let y0 = (((b[3] - w[3]) / r.py).floor().max(0.0) as usize).min(r.height - 1);
+            let y1 = (((b[3] - w[1]) / r.py).ceil() as usize).clamp(y0 + 1, r.height);
+            let mut step = ((target_m / r.px.min(r.py)).floor() as usize).max(1);
+            step = step.max((x1 - x0).max(y1 - y0).div_ceil(MAX_SIDE));
+            let (ow, oh) = ((x1 - x0).div_ceil(step), (y1 - y0).div_ceil(step));
+            let mut rgb = Vec::with_capacity(ow * oh * 3);
+            let mut alpha = Vec::with_capacity(ow * oh);
+            let mut any_clear = false;
+            for by in 0..oh {
+                for bx in 0..ow {
+                    let (mut s, mut sa, mut cnt) = ([0u32; 3], 0u32, 0u32);
+                    for y in (y0 + by * step)..(y0 + (by + 1) * step).min(y1) {
+                        for x in (x0 + bx * step)..(x0 + (bx + 1) * step).min(x1) {
+                            let o = (y * r.width + x) * 4;
+                            let a = r.rgba[o + 3] as u32;
+                            for c in 0..3 {
+                                s[c] += r.rgba[o + c] as u32 * a;
+                            }
+                            sa += a;
+                            cnt += 1;
+                        }
+                    }
+                    let div = sa.max(1);
+                    rgb.extend_from_slice(&[(s[0] / div) as u8, (s[1] / div) as u8, (s[2] / div) as u8]);
+                    let a = (sa / cnt.max(1)) as u8;
+                    any_clear |= a < 255;
+                    alpha.push(a);
+                }
+            }
+            // Außenkanten der zugeschnittenen Bildpunkte (letzter Block kann kürzer sein)
+            let bounds = [b[0] + x0 as f64 * r.px, b[3] - y1 as f64 * r.py, b[0] + x1 as f64 * r.px, b[3] - y0 as f64 * r.py];
+            out.push(crate::scene::Image { name: format!("Hintergrundbild {}", l.name), width: ow, height: oh, rgb, alpha: any_clear.then_some(alpha), bounds, opacity });
+        }
+        out
+    }
+
     /// Hintergrundbilder in der Seitenleiste (je Bild ein Schalter).
     pub(super) fn bg_side_panel(&mut self, ui: &mut Ui) {
         if self.bg.layers.is_empty() {

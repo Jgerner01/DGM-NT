@@ -171,9 +171,50 @@ pub struct Content {
     layers: Vec<String>,
     /// gerade geöffnete Ebene (Index in `layers`)
     open_layer: Option<usize>,
+    /// eingebettete Rasterbilder
+    images: Vec<PdfImage>,
+    /// verwendete Deckkraftwerte (Grafikzustände /GS1 …)
+    alphas: Vec<f64>,
+    /// zuletzt gesetzte Deckkraft
+    cur_alpha: f64,
+}
+
+/// Rasterbild für die Seite: RGB und optional Deckkraft je Bildpunkt
+struct PdfImage {
+    w: usize,
+    h: usize,
+    rgb: Vec<u8>,
+    alpha: Option<Vec<u8>>,
 }
 
 impl Content {
+    /// Deckkraft (0..1) für die folgenden Zeichenbefehle (Flächen, Linien, Text, Bilder, Shadings).
+    pub fn opacity(&mut self, a: f64) {
+        let a = a.clamp(0.0, 1.0);
+        let cur = if self.cur_alpha == 0.0 && self.alphas.is_empty() { 1.0 } else { self.cur_alpha };
+        if (cur - a).abs() < 1e-9 {
+            return;
+        }
+        let i = match self.alphas.iter().position(|x| (x - a).abs() < 1e-9) {
+            Some(i) => i,
+            None => {
+                self.alphas.push(a);
+                self.alphas.len() - 1
+            }
+        };
+        self.cur_alpha = a;
+        let _ = writeln!(self.s, "/GS{} gs", i + 1);
+    }
+
+    /// Rasterbild (RGB, zeilenweise von oben) in das Rechteck x, y (links unten), w × h mm setzen.
+    pub fn image(&mut self, x: f64, y: f64, w: f64, h: f64, px_w: usize, px_h: usize, rgb: &[u8], alpha: Option<&[u8]>) {
+        if px_w == 0 || px_h == 0 || rgb.len() < px_w * px_h * 3 {
+            return;
+        }
+        self.images.push(PdfImage { w: px_w, h: px_h, rgb: rgb.to_vec(), alpha: alpha.map(|a| a.to_vec()) });
+        let _ = writeln!(self.s, "q {} 0 0 {} {} {} cm /Im{} Do Q", n(w), n(h), n(x), n(y), self.images.len());
+    }
+
     /// Folgende Zeichenbefehle gehören zur Ebene `name`; `None` beendet die Ebene.
     /// Aufeinanderfolgende Aufrufe mit demselben Namen bleiben in einem Abschnitt.
     pub fn layer(&mut self, name: Option<&str>) {
@@ -383,7 +424,20 @@ pub fn build(c: &Content, w: f64, h: f64, title: &str) -> Vec<u8> {
     let nsh = c.shadings.len();
     let first_sh = 9 + if c.embedded.is_some() { 3 } else { 0 };
     let nly = c.layers.len();
-    let first_ocg = first_sh + nsh;
+    // Bilder (je mit optionaler Maske), Grafikzustände, dann die Ebenen
+    let mut next = first_sh + nsh;
+    let mut img_ids: Vec<(usize, Option<usize>)> = Vec::new();
+    for im in &c.images {
+        let id = next;
+        next += 1;
+        let mask = im.alpha.as_ref().map(|_| {
+            next += 1;
+            next - 1
+        });
+        img_ids.push((id, mask));
+    }
+    let first_gs = next;
+    let first_ocg = first_gs + c.alphas.len();
     let info_id = first_ocg + nly;
     if nly == 0 {
         objs.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -396,6 +450,14 @@ pub fn build(c: &Content, w: f64, h: f64, title: &str) -> Vec<u8> {
     for i in 0..nsh {
         let _ = write!(shres, "/Sh{} {} 0 R ", i + 1, first_sh + i);
     }
+    let mut xres = String::new();
+    for (i, (id, _)) in img_ids.iter().enumerate() {
+        let _ = write!(xres, "/Im{} {} 0 R ", i + 1, id);
+    }
+    let mut gres = String::new();
+    for i in 0..c.alphas.len() {
+        let _ = write!(gres, "/GS{} {} 0 R ", i + 1, first_gs + i);
+    }
     let mut props = String::new();
     if nly > 0 {
         props.push_str("/Properties << ");
@@ -406,11 +468,13 @@ pub fn build(c: &Content, w: f64, h: f64, title: &str) -> Vec<u8> {
     }
     objs.push(
         format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R /F4 8 0 R {}>> /Shading << {}>> {}>> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R /F4 8 0 R {}>> /Shading << {}>> /XObject << {}>> /ExtGState << {}>> {}>> >>",
             n(w * PT),
             n(h * PT),
             if c.embedded.is_some() { "/F5 9 0 R " } else { "" },
             shres,
+            xres,
+            gres,
             props
         )
         .into_bytes(),
@@ -450,6 +514,24 @@ pub fn build(c: &Content, w: f64, h: f64, title: &str) -> Vec<u8> {
         o.extend_from_slice(b"\nendstream");
         objs.push(o);
     }
+    for (im, (_, mask)) in c.images.iter().zip(&img_ids) {
+        let z = flate(&im.rgb);
+        let sm = mask.map(|m| format!(" /SMask {} 0 R", m)).unwrap_or_default();
+        let mut o = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true{} /Filter /FlateDecode /Length {} >>\nstream\n", im.w, im.h, sm, z.len()).into_bytes();
+        o.extend_from_slice(&z);
+        o.extend_from_slice(b"\nendstream");
+        objs.push(o);
+        if let Some(a) = &im.alpha {
+            let z = flate(a);
+            let mut o = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n", im.w, im.h, z.len()).into_bytes();
+            o.extend_from_slice(&z);
+            o.extend_from_slice(b"\nendstream");
+            objs.push(o);
+        }
+    }
+    for a in &c.alphas {
+        objs.push(format!("<< /Type /ExtGState /ca {} /CA {} >>", n(*a), n(*a)).into_bytes());
+    }
     for name in &c.layers {
         objs.push(format!("<< /Type /OCG /Name {} >>", utf16_hex(name)).into_bytes());
     }
@@ -477,6 +559,32 @@ pub fn build(c: &Content, w: f64, h: f64, title: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_with_mask_and_opacity_is_embedded() {
+        let mut c = Content::new();
+        c.layer(Some("Hintergrundbild"));
+        c.opacity(0.5);
+        let rgb = vec![200u8, 100, 50, 10, 20, 30, 40, 50, 60, 70, 80, 90];
+        c.image(10.0, 10.0, 40.0, 30.0, 2, 2, &rgb, Some(&[255, 0, 255, 128]));
+        c.opacity(1.0);
+        c.layer(None);
+        let pdf = build(&c, 210.0, 297.0, "Bild");
+        let doc = lopdf::Document::load_mem(&pdf).expect("PDF lesbar");
+        let page = *doc.get_pages().values().next().unwrap();
+        let (res, _) = doc.get_page_resources(page).unwrap();
+        let res = res.expect("Ressourcen");
+        let xo = res.get(b"XObject").unwrap().as_dict().unwrap();
+        let im_ref = xo.get(b"Im1").unwrap().as_reference().unwrap();
+        let im = doc.get_object(im_ref).unwrap().as_stream().unwrap();
+        assert_eq!(im.dict.get(b"Width").unwrap().as_i64().unwrap(), 2);
+        assert!(im.dict.get(b"SMask").is_ok(), "Maske fehlt");
+        let gs = res.get(b"ExtGState").unwrap().as_dict().unwrap();
+        assert!(gs.get(b"GS1").is_ok() && gs.get(b"GS2").is_ok());
+        let content = doc.get_page_content(page);
+        let text = String::from_utf8_lossy(&content);
+        assert!(text.contains("/Im1 Do") && text.contains("/GS1 gs"), "{}", text);
+    }
 
     #[test]
     fn minimal_pdf_is_well_formed() {

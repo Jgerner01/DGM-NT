@@ -1032,7 +1032,7 @@ pub fn build_scene(cut: &Cut, def: &ProfileDef, lay: &Layout, p: &Params, dxf: b
         lines.push(("Achtung: passt nicht auf ein Blatt".into(), true));
     }
     let legend = Legend { title: def.title(), blocks: vec![Block::Lines(lines)] };
-    (Scene { items, legend, names: &PROFILE_LAYER_NAMES }, origin)
+    (Scene { items, legend, names: &PROFILE_LAYER_NAMES, ..Default::default() }, origin)
 }
 
 /// Geländeschnitt und Layout eines Profils (mit Wasserspiegel und zweitem Gelände, soweit gewünscht).
@@ -1228,7 +1228,7 @@ pub fn series_pages(items: &[(Cut, ProfileDef, Layout)], format: SheetFormat, p:
             (format!("Beschriftung alle {} m", export::trim_num(first.2.label_step)), false),
         ];
         let legend = Legend { title: format!("Profile {}", first.1.title()), blocks: vec![Block::Lines(lines)] };
-        pages.push(SeriesPage { scene: Scene { items: sc_items, legend, names: &PROFILE_LAYER_NAMES }, sheet, n, count: take });
+        pages.push(SeriesPage { scene: Scene { items: sc_items, legend, names: &PROFILE_LAYER_NAMES, ..Default::default() }, sheet, n, count: take });
         idx += take;
     }
     pages
