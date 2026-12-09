@@ -13,6 +13,8 @@ dazu stufenloser Vektor-Zoom, Autospeichern und ein Modellvergleich.
   Modells von Hand angleichen und als eigenständige Kopie aller Projektdateien speichern; Bruchkanten und Umring
   werden zusätzlich als eigene Textdateien (`<Projekt>_Bruchkanten.txt`, `<Projekt>_Umring.txt`) gespeichert und
   lassen sich einzeln wieder einlesen.
+- **Versionen:** beliebig viele benannte Stände eines Modells mit Bemerkung speichern (je Version eine vollständige
+  Kopie aller Projektdateien in `<Projekt>_Versionen/`), wiederherstellen, als zweites Modell vergleichen oder löschen.
 - **Analyse – Modellvergleich:** zweites Modell einlesen, gemeinsamer Umring, Auftrags- und Abtragsvolumen aus
   Dreiecksprismen (mit Auflockerungsfaktoren, Standard 1,1 und 1,5), Höhenunterschied als Farbschema und Isolinien,
   Differenzmodell als GM1 speichern.

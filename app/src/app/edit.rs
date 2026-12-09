@@ -84,7 +84,7 @@ pub struct HeightForm {
 
 #[derive(Default)]
 pub struct EditState {
-    /// Testhaken für Bildschirmfotos: DGMNT_TEST_EDIT=tabelle|punkt|hoehe öffnet das Fenster nach dem Laden
+    /// Testhaken für Bildschirmfotos: DGMNT_TEST_EDIT=tabelle|punkt|hoehe|versionen öffnet das Fenster nach dem Laden
     test_hook: Option<String>,
     pub table_open: bool,
     filter: String,
@@ -812,6 +812,7 @@ impl DgmApp {
                 }
                 Some("punkt") => self.open_point_edit(0),
                 Some("hoehe") => self.open_height_adjust(),
+                Some("versionen") => self.open_versions(),
                 _ => {}
             }
         }

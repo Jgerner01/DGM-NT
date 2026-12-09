@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 mod cmd;
 mod colors;
 mod edit;
+mod versions_ui;
 mod icons;
 mod shell;
 mod texts;
@@ -533,6 +534,8 @@ pub struct DgmApp {
     shell: shell::ShellState,
     /// Punkttabelle, Punktmaske, Höhenangleichung, Einlesen der Linien-Textdateien
     ed: edit::EditState,
+    /// Versionen des Modells (Fenster „Versionen“)
+    vs: versions_ui::VersionsState,
     confirm: Option<Confirm>,
     blink: Option<(usize, Instant)>,
     // screenshot mode
@@ -628,6 +631,7 @@ impl DgmApp {
             updater: crate::update::Updater::default(),
             shell: Default::default(),
             ed: Default::default(),
+            vs: Default::default(),
             confirm: None,
             blink: None,
             screenshot,
@@ -5132,6 +5136,7 @@ impl eframe::App for DgmApp {
         self.shell_overlay(&ctx);
         self.dialogs(&ctx);
         self.edit_windows(&ctx);
+        self.versions_window(&ctx);
         self.notice_window(&ctx);
         self.dxfz_window(&ctx);
         self.job_window(&ctx);

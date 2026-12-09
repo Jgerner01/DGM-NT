@@ -59,7 +59,7 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
     use Cmd::*;
     match phase {
         0 => vec![
-            ("group.data.project", vec![ProjectOpen, PointsOpen, SaveNow, LegacyWrite]),
+            ("group.data.project", vec![ProjectOpen, PointsOpen, SaveNow, Versions, LegacyWrite]),
             ("group.data.import", vec![GeotiffToGm1, DxfAddZ, PointsRead, OriginalReload, BkImport, RingImport]),
             ("group.data.check", vec![PointsDups, PointCodes, WindowPick, WindowSave]),
             ("group.model.params", vec![Params, Settings]),
@@ -80,7 +80,7 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
             ("group.ana.volume", vec![Volume, View3d]),
         ],
         3 => vec![
-            ("group.cmp.model", vec![CmpLoad, CmpRemove, HeightAdjust]),
+            ("group.cmp.model", vec![CmpLoad, CmpRemove, Versions, HeightAdjust]),
             ("group.cmp.result", vec![CmpOverlap, CmpVolume, CmpDiff]),
             ("group.cmp.save", vec![CmpSave]),
         ],

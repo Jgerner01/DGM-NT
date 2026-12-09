@@ -21,6 +21,7 @@ mod view3d;
 mod water;
 mod update;
 mod version;
+mod versions;
 
 use std::path::PathBuf;
 

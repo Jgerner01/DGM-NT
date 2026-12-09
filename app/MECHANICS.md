@@ -308,3 +308,20 @@ Ebenenzuordnung (Index in Zeile 25–37): 1 Punktsymbole, 2 Gitter, 3 Punktnumme
 - Ausdünnung: Liegen die Gitterlinien auf dem Bildschirm enger als 4 px, wird nur jede k-te Linie gezeichnet
   (Anzeige „Gitter: jede k. Linie“); Außenkanten des Modells werden immer gezeichnet. Das Modell wirkt dadurch bei
   kleiner Maschenweite nicht mehr schwarz. Der PDF-Export bleibt unverändert.
+
+### Versionen eines Modells (Module `versions.rs`, `app/versions_ui.rs`)
+- Fenster „Versionen“ (Daten → Projekt, Vergleichen → Modell, Befehlspalette „Versionen“): aktuellen Stand unter einer
+  Bezeichnung und optionalen Bemerkung speichern.
+- Ablage: `<Projektordner>/<Projekt>_Versionen/<JJJJ-MM-TT_hh-mm-ss> <Bezeichnung>/` mit allen Projektdateien unter dem
+  Projektnamen (GM1, GM0, GM2, GM9, GMG, Bruchkanten-, Umring- und Dreiecksdatei, `.dgmnt.json`) und `Version.json`
+  (Bezeichnung, Bemerkung, Ortszeit, Punkte, aktive Dreiecke, Bruchkanten, Ringe). Jede Version ist damit auch ein
+  eigenständiges Projekt. Verbotene Zeichen der Bezeichnung werden im Ordnernamen durch `_` ersetzt (höchstens 40
+  Zeichen); gleiche Ordnernamen werden mit „(2)“, „(3)“ … unterschieden.
+- Liste: neueste Version oben; Ordner ohne `Version.json` werden übergangen.
+- **Wiederherstellen:** ersetzt den Projektstand durch den der Version (Projektname bleibt), rechnet das Modell neu und
+  speichert sofort. Vorher wird der aktuelle Stand automatisch als Version „Stand vor Wiederherstellen“ gesichert
+  (abschaltbar); zusätzlich Rückgängig mit Strg+Z.
+- **Vergleichen:** lädt die GM1 der Version als zweites Modell (mit ihrer Dreiecksvermaschung); Bezeichnung im
+  Vergleich = Versionsbezeichnung mit Zeitpunkt.
+- **Bemerkung …:** Bezeichnung und Bemerkung nachträglich ändern (der Ordnername bleibt). **Löschen** entfernt den
+  Versionsordner nach Rückfrage, aber nur einen Ordner mit `Version.json` direkt im Versionsordner des Projekts.

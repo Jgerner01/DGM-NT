@@ -15,6 +15,7 @@ static DE: &[(&str, &str)] = &[
     ("cmd.data.points.read", "Punkte einlesen"),
     ("cmd.data.original.reload", "Originale neu laden"),
     ("cmd.data.save", "Jetzt speichern"),
+    ("cmd.data.versions", "Versionen"),
     ("cmd.data.legacy.write", "GM-Dateien Altprogramm"),
     ("cmd.data.points.dups", "Identische Punkte"),
     ("cmd.data.points.codes", "Code-Auswahl"),

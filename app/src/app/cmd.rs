@@ -30,6 +30,7 @@ commands! {
     PointsRead, "data.points.read", "import";
     OriginalReload, "data.original.reload", "reload";
     SaveNow, "data.save", "save";
+    Versions, "data.versions", "versions";
     LegacyWrite, "data.legacy.write", "save-legacy";
     PointsDups, "data.points.dups", "dup-check";
     PointCodes, "data.points.codes", "filter-tag";
@@ -166,7 +167,7 @@ impl DgmApp {
             SaveNow | PointsRead | OriginalReload | LegacyWrite | PointsDups | PointCodes | WindowPick | WindowSave | Params | MeshBuild | UseBreaklines | AutoRun
             | ContourParams | ContourLabels | LabelManual | PtToggle | PtAddLine | PtAddFree | PNrPos | TriToggle | TriFlip | TriCreate | BkHard | BkSoft | BkToggle | BkDelete
             | BkShow | BkList | RingCreate | RingDelete | RingHull | WaterTable | PlanCreate | PlanDelete | PlanClear | PlanFromBreaks | PrintPdf | DxfScreen | Png
-            | PtTable | PtEdit | HeightAdjust | BkImport | RingImport => {
+            | PtTable | PtEdit | HeightAdjust | BkImport | RingImport | Versions => {
                 if !proj {
                     need_project
                 } else if self.job.is_some() {
@@ -244,6 +245,7 @@ impl DgmApp {
             PtEdit => self.tool == Tool::PtEdit,
             PtTable => self.ed.table_open,
             HeightAdjust => self.ed.height.is_some(),
+            Versions => self.vs.open,
             TriToggle => self.tool == Tool::TriToggle,
             TriFlip => self.tool == Tool::TriFlip,
             TriCreate => self.tool == Tool::TriCreate,
@@ -352,6 +354,7 @@ impl DgmApp {
             PtTable => self.open_point_table(),
             PtEdit => self.set_tool(Tool::PtEdit),
             HeightAdjust => self.open_height_adjust(),
+            Versions => self.open_versions(),
             BkImport => self.import_breaklines_txt(),
             RingImport => self.import_rings_txt(),
             TriToggle | TriFlip | TriCreate => {
