@@ -235,3 +235,44 @@ Ebenenzuordnung (Index in Zeile 25–37): 1 Punktsymbole, 2 Gitter, 3 Punktnumme
   ganze Zeichenfläche (bei A4 und 100 mm Abstand gab es sonst nur zwei Zeilen, die in einer Hälfte lagen).
 - **PDF Hochformat:** der Legendenstreifen liegt zwischen dem Mindestrand unten (10 mm) und der Zeichenfläche (`Sheet::strip_rect`); die Legendenblöcke werden auf die zwei Textspalten nach Platzbedarf verteilt, Farbfelder nur bei Platz in zwei Spalten.
 - **Menü Datei:** „DXF-Export der Bildschirmdarstellung…“ und „Druckausgabe (PDF, A4)…“ stehen bei den Exportfunktionen.
+
+## Bearbeiten und Linien-Textdateien (neu in 0.7, Module `app/edit.rs`, `linefiles.rs`)
+
+### Bruchkanten und Umring als eigene Textdateien
+- Bei jedem Speichern (Autospeichern, Strg+S) werden neben `<Projekt>.dgmnt.json` zwei Dateien geschrieben:
+  `<Projekt>_Bruchkanten.txt` und `<Projekt>_Umring.txt` (Windows-1252, CR/LF). Leere Listen ergeben eine Datei
+  nur mit Kopfzeilen, damit die Datei immer den aktuellen Stand zeigt.
+- Aufbau: Zeilen mit `;` sind Kommentare; je Punkt `Punktnummer Rechtswert Hochwert Höhe` (3 Nachkommastellen,
+  Werte im Projektmaßstab); `#` beendet eine harte Bruchkante bzw. einen Ring, `##` eine weiche Bruchkante.
+  In der Umringdatei ist der erste Ring der Umring, alle weiteren sind Inringe (höchstens 16, wie GM9).
+- Einlesen (Modell → Bruchkanten/Ringe bzw. Daten → Import): Zuordnung je Punkt
+  1. gleiche Nummer und Lage innerhalb 5 mm (oder Zeile ohne Koordinaten, wie in GM2/GM9) → dieser Punkt,
+  2. sonst ein Punkt an derselben Lage (5 mm) → dieser Punkt (Nummer darf abweichen),
+  3. sonst wird ein neuer Punkt angelegt (bei vergebener Nummer mit der nächsten freien Nummer).
+  Bruchkanten werden ersetzt oder angehängt (Abfrage, wenn schon welche vorhanden sind); Ringe werden ersetzt.
+  Danach wird neu vermascht; Rückgängig ist möglich.
+
+### Punkttabelle und „Punkt bearbeiten“
+- Punkttabelle (Modell → Punkte, oder „Tabelle …“ in der Ebenen-Leiste): Nummer, Rechtswert, Hochwert, Höhe,
+  Code und Status; Zelle anklicken, Eingabe übernimmt, Esc verwirft. Bearbeiten nur bis **10 000 Punkte**;
+  darüber ist die Tabelle nur lesbar und ein Hinweis verweist auf „Punkt bearbeiten“.
+- „Punkt bearbeiten“: Werkzeug, Punkt in der Karte anklicken (auch gelöschte Punkte), Werte in der Maske ändern.
+- Regeln für beide: Punktnummer nicht leer, eindeutig, ohne Leerzeichen und nicht mit `#`/`;` beginnend; Code ohne
+  Leerzeichen; Dezimalkomma erlaubt. Lage oder Status geändert → neu vermaschen; nur die Höhe geändert → Modell aus
+  den bisherigen Dreiecken neu rechnen (von Hand bearbeitete Dreiecke bleiben).
+
+### Höhe angleichen
+- Hauptmodell oder zweites Modell (Vergleich) um einen festen Betrag dZ verschieben (Feld, Knöpfe ±0,01/±0,10 m).
+  Ist ein Vergleichsergebnis vorhanden, zeigt die Maske die mittlere Höhendifferenz zweites − Hauptmodell im
+  gemeinsamen Umring vor und nach dem Angleichen und schlägt dZ zum Ausgleich vor.
+- Ergebnis ist immer eine **Kopie** als eigenständiges Projekt (Standardname `<Name>_dH+0,250`): GM1, GM0, GM2,
+  GM9, GMG, Bruchkanten- und Umringdatei und `.dgmnt.json` (zuletzt geschrieben, damit beim Öffnen bevorzugt).
+  Verschoben werden Punkthöhen, manuelle Höhenlinienbeschriftungen und – falls gesetzt – der Höhenbereich der
+  Parameter. Das Original bleibt unverändert. Wahlweise wird die Kopie danach als Projekt geöffnet bzw. als zweites
+  Modell geladen; dann beginnt dZ wieder bei null.
+
+### Farben der Oberfläche
+- Ablaufbalken: jede Phase hat eine Grundfarbe (Daten blau, Modell grün, Auswerten orange, Vergleichen rosa,
+  Ausgeben violett). Noch nicht erledigte Phasen sind pastell, erledigte kräftig mit Häkchen, die gewählte trägt einen
+  dunklen Rahmen. Knöpfe der Kopfzeile sind pastell, bis sie in der Sitzung einmal benutzt wurden.
+- Aufgabenfeld: jede Gruppe (Kategorie) hat eine eigene Farbe; aktive Werkzeuge/Fenster erscheinen in der Grundfarbe.

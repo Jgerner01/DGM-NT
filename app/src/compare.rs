@@ -1038,6 +1038,14 @@ impl Compare {
         self.stats.is_some() && !self.pieces.is_empty()
     }
 
+    /// Mittlere Höhendifferenz zweites Modell − Hauptmodell (m) im gemeinsamen Umring, unabhängig von
+    /// der gewählten Richtung Bestand/Neu; `None`, solange kein Ergebnis vorliegt.
+    pub fn mean_second_minus_main(&self) -> Option<f64> {
+        let st = self.stats.as_ref().filter(|s| s.valid_area > 0.0)?;
+        // ohne Tausch ist das zweite Modell „Neu“: dz = zweites − Haupt
+        Some(if self.swap { -st.dz_mean } else { st.dz_mean })
+    }
+
     /// Differenzmodell als Punkte für eine GM1-Datei: alle Eckpunkte der Teilflächen (Punkte beider Modelle
     /// im gemeinsamen Umring, Umringpunkte, Punkte auf der Schnittkante) mit `dz = Neu − Bestand` als Höhe.
     /// Punkte auf der Schnittkante (dz = 0) tragen den Code `SK`.

@@ -47,6 +47,9 @@ commands! {
     PtAddLine, "model.pt.line", "pt-add-line";
     PtAddFree, "model.pt.free", "pt-add-free";
     PNrPos, "model.pt.label", "pnr-pos";
+    PtTable, "model.pt.table", "table";
+    PtEdit, "model.pt.edit", "pt-edit";
+    HeightAdjust, "model.height.adjust", "height-shift";
     TriToggle, "model.tri.toggle", "tri-toggle";
     TriFlip, "model.tri.flip", "tri-flip";
     TriCreate, "model.tri.create", "tri-new";
@@ -56,9 +59,11 @@ commands! {
     BkDelete, "model.break.delete", "breakline-del";
     BkShow, "model.break.show", "eye";
     BkList, "model.break.list", "list";
+    BkImport, "model.break.import", "breakline-import";
     RingCreate, "model.ring.create", "ring";
     RingDelete, "model.ring.delete", "ring-del";
     RingHull, "model.ring.hull", "hull";
+    RingImport, "model.ring.import", "ring-import";
     WaterCreate, "model.water.create", "water";
     WaterTable, "model.water.table", "list";
     PlanCreate, "model.plan.create", "plan";
@@ -160,7 +165,8 @@ impl DgmApp {
             }
             SaveNow | PointsRead | OriginalReload | LegacyWrite | PointsDups | PointCodes | WindowPick | WindowSave | Params | MeshBuild | UseBreaklines | AutoRun
             | ContourParams | ContourLabels | LabelManual | PtToggle | PtAddLine | PtAddFree | PNrPos | TriToggle | TriFlip | TriCreate | BkHard | BkSoft | BkToggle | BkDelete
-            | BkShow | BkList | RingCreate | RingDelete | RingHull | WaterTable | PlanCreate | PlanDelete | PlanClear | PlanFromBreaks | PrintPdf | DxfScreen | Png => {
+            | BkShow | BkList | RingCreate | RingDelete | RingHull | WaterTable | PlanCreate | PlanDelete | PlanClear | PlanFromBreaks | PrintPdf | DxfScreen | Png
+            | PtTable | PtEdit | HeightAdjust | BkImport | RingImport => {
                 if !proj {
                     need_project
                 } else if self.job.is_some() {
@@ -235,6 +241,9 @@ impl DgmApp {
             PtAddLine => self.tool == Tool::PtAddLine,
             PtAddFree => self.tool == Tool::PtAddFree,
             PNrPos => self.tool == Tool::PNrPos,
+            PtEdit => self.tool == Tool::PtEdit,
+            PtTable => self.ed.table_open,
+            HeightAdjust => self.ed.height.is_some(),
             TriToggle => self.tool == Tool::TriToggle,
             TriFlip => self.tool == Tool::TriFlip,
             TriCreate => self.tool == Tool::TriCreate,
@@ -340,6 +349,11 @@ impl DgmApp {
             PtAddLine => self.set_tool(Tool::PtAddLine),
             PtAddFree => self.set_tool(Tool::PtAddFree),
             PNrPos => self.set_tool(Tool::PNrPos),
+            PtTable => self.open_point_table(),
+            PtEdit => self.set_tool(Tool::PtEdit),
+            HeightAdjust => self.open_height_adjust(),
+            BkImport => self.import_breaklines_txt(),
+            RingImport => self.import_rings_txt(),
             TriToggle | TriFlip | TriCreate => {
                 self.settings.layers.triangles = true;
                 self.set_tool(match c {

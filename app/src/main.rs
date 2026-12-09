@@ -11,6 +11,7 @@ mod dxf_z;
 mod files;
 mod geotiff;
 mod job;
+mod linefiles;
 mod model;
 mod profile;
 mod render;

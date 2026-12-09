@@ -2,11 +2,17 @@
 //! Befehlspalette (Strg+K) und schwebende Ansichtswerkzeuge. Alle Aktionen laufen über `cmd_run`.
 //! Hardware: keine. Autor: Johann Gerner
 
+use std::collections::HashSet;
+
+use super::colors;
 use super::texts::{t, tf};
 use super::*;
 
 const ACCENT: Color32 = Color32::from_rgb(37, 99, 235);
-const DONE: Color32 = Color32::from_rgb(22, 163, 74);
+/// Abstand zwischen den Schritten des Ablaufbalkens (Bildschirmpunkte)
+const STEP_GAP: f32 = 6.0;
+/// Größe der Kacheln im Aufgabenfeld
+const TILE_SIZE: Vec2 = Vec2::new(86.0, 68.0);
 
 pub const PHASES: [&str; 5] = ["data", "model", "analyse", "compare", "output"];
 
@@ -20,6 +26,8 @@ pub struct ShellState {
     pub phase: usize,
     pub task_open: bool,
     pub classic: bool,
+    /// Kennungen der Knöpfe der Kopfzeile, die in dieser Sitzung schon benutzt wurden (dann kräftig statt pastell)
+    pub used: HashSet<&'static str>,
     /// letzter Arbeitsstand (0 kein Projekt, 1 Projekt, 2 Modell) – steuert das Weiterschalten
     stage: u8,
 }
@@ -29,7 +37,7 @@ impl Default for ShellState {
         // Testhaken für Bildschirmfotos: DGMNT_TEST_PALETTE=<Suchtext>, DGMNT_TEST_PHASE=<0..4>
         let q = std::env::var("DGMNT_TEST_PALETTE").ok();
         let ph = std::env::var("DGMNT_TEST_PHASE").ok().and_then(|v| v.parse().ok());
-        Self { layers_open: true, palette: q.is_some(), query: q.unwrap_or_default(), sel: 0, recent: Vec::new(), phase: ph.unwrap_or(0), task_open: true, classic: false, stage: if ph.is_some() { 2 } else { 0 } }
+        Self { layers_open: true, palette: q.is_some(), query: q.unwrap_or_default(), sel: 0, recent: Vec::new(), phase: ph.unwrap_or(0), task_open: true, classic: false, used: HashSet::new(), stage: if ph.is_some() { 2 } else { 0 } }
     }
 }
 
@@ -52,16 +60,16 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
     match phase {
         0 => vec![
             ("group.data.project", vec![ProjectOpen, PointsOpen, SaveNow, LegacyWrite]),
-            ("group.data.import", vec![GeotiffToGm1, DxfAddZ, PointsRead, OriginalReload]),
+            ("group.data.import", vec![GeotiffToGm1, DxfAddZ, PointsRead, OriginalReload, BkImport, RingImport]),
             ("group.data.check", vec![PointsDups, PointCodes, WindowPick, WindowSave]),
             ("group.model.params", vec![Params, Settings]),
         ],
         1 => vec![
             ("group.model.mesh", vec![AutoRun, MeshBuild, UseBreaklines]),
-            ("group.model.break", vec![BkHard, BkSoft, BkToggle, BkDelete, BkShow, BkList]),
-            ("group.model.points", vec![PtToggle, PtAddLine, PtAddFree, PNrPos]),
+            ("group.model.break", vec![BkHard, BkSoft, BkToggle, BkDelete, BkShow, BkList, BkImport]),
+            ("group.model.points", vec![PtTable, PtEdit, PtToggle, PtAddLine, PtAddFree, PNrPos, HeightAdjust]),
             ("group.model.tri", vec![TriToggle, TriFlip, TriCreate]),
-            ("group.model.ring", vec![RingCreate, RingDelete, RingHull]),
+            ("group.model.ring", vec![RingCreate, RingDelete, RingHull, RingImport]),
             ("group.model.water", vec![WaterCreate, WaterTable]),
             ("group.model.plan", vec![PlanCreate, PlanDelete, PlanClear, PlanFromBreaks]),
             ("group.model.contour", vec![ContourParams, ContourLabels, LabelManual]),
@@ -72,7 +80,7 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
             ("group.ana.volume", vec![Volume, View3d]),
         ],
         3 => vec![
-            ("group.cmp.model", vec![CmpLoad, CmpRemove]),
+            ("group.cmp.model", vec![CmpLoad, CmpRemove, HeightAdjust]),
             ("group.cmp.result", vec![CmpOverlap, CmpVolume, CmpDiff]),
             ("group.cmp.save", vec![CmpSave]),
         ],
@@ -83,6 +91,12 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
             ("group.out.data", vec![Grid3dPdf, ProfileOut]),
         ],
     }
+}
+
+/// Gruppenschlüssel einer Phase (für die Prüfung der Farbzuordnung).
+#[cfg(test)]
+pub fn group_keys(phase: usize) -> Vec<&'static str> {
+    groups(phase).into_iter().map(|g| g.0).collect()
 }
 
 fn phase_cmds(phase: usize) -> Vec<Cmd> {
@@ -178,78 +192,109 @@ impl DgmApp {
                 self.shell.palette_open();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.cmd_button(ui, &ctx, Cmd::Help, 20.0);
-                self.cmd_button(ui, &ctx, Cmd::Update, 20.0);
-                self.cmd_button(ui, &ctx, Cmd::Settings, 20.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                self.cmd_button(ui, &ctx, Cmd::Help, 20.0, Some(colors::HEAD_HELP));
+                self.cmd_button(ui, &ctx, Cmd::Update, 20.0, Some(colors::HEAD_HELP));
+                self.cmd_button(ui, &ctx, Cmd::Settings, 20.0, Some(colors::HEAD_HELP));
                 ui.add_space(8.0);
-                if icons::button(ui, "layers", 20.0, t("cmd.view.layers"), self.shell.layers_open, true, ACCENT).clicked() {
+                let used = self.shell.used.contains("ui.layers");
+                if colored_button(ui, "layers", 20.0, t("cmd.view.layers"), self.shell.layers_open, true, colors::HEAD_PANEL, used).clicked() {
                     self.shell.layers_open = !self.shell.layers_open;
+                    self.shell.used.insert("ui.layers");
                 }
                 let tip = if self.shell.task_open { t("ui.panel_close") } else { t("ui.panel_open") };
-                if icons::button(ui, "list", 20.0, tip, self.shell.task_open, true, ACCENT).clicked() {
+                let used = self.shell.used.contains("ui.tasks");
+                if colored_button(ui, "list", 20.0, tip, self.shell.task_open, true, colors::HEAD_PANEL, used).clicked() {
                     self.shell.task_open = !self.shell.task_open;
+                    self.shell.used.insert("ui.tasks");
                 }
                 ui.add_space(8.0);
-                self.cmd_button(ui, &ctx, Cmd::Redo, 20.0);
-                self.cmd_button(ui, &ctx, Cmd::Undo, 20.0);
-                self.cmd_button(ui, &ctx, Cmd::SaveNow, 20.0);
+                self.cmd_button(ui, &ctx, Cmd::Redo, 20.0, Some(colors::HEAD_EDIT));
+                self.cmd_button(ui, &ctx, Cmd::Undo, 20.0, Some(colors::HEAD_EDIT));
+                self.cmd_button(ui, &ctx, Cmd::SaveNow, 20.0, Some(colors::HEAD_FILE));
                 ui.add_space(8.0);
-                ui.toggle_value(&mut self.shell.classic, "Menü").on_hover_text(t("ui.classic"));
+                let used = self.shell.used.contains("ui.classic");
+                let base = colors::HEAD_MENU;
+                let (fill, text) = if used { (base, Color32::WHITE) } else { (colors::pastel(base, colors::PASTEL_WHITE), colors::TEXT_ON_PASTEL) };
+                let stroke = if self.shell.classic { Stroke::new(2.0, colors::dark(base)) } else { Stroke::NONE };
+                let b = egui::Button::new(egui::RichText::new("Menü").color(text)).fill(fill).stroke(stroke).corner_radius(8).min_size(Vec2::new(0.0, 32.0));
+                if ui.add(b).on_hover_text(t("ui.classic")).clicked() {
+                    self.shell.classic = !self.shell.classic;
+                    self.shell.used.insert("ui.classic");
+                }
             });
         });
     }
 
     /// Symbolknopf für einen Befehl mit Name und – falls nicht möglich – dem Grund als Hinweis.
-    fn cmd_button(&mut self, ui: &mut Ui, ctx: &egui::Context, c: Cmd, size: f32) {
+    /// Mit Farbe: Pastellknopf, nach der ersten Benutzung kräftig.
+    fn cmd_button(&mut self, ui: &mut Ui, ctx: &egui::Context, c: Cmd, size: f32, color: Option<Color32>) {
         let avail = self.cmd_avail(c);
         let tip = match avail {
             Avail::Ok => c.name().to_string(),
             Avail::Off(r) => format!("{}\n{}", c.name(), r),
         };
-        if icons::button(ui, c.icon(), size, &tip, self.cmd_active(c), avail == Avail::Ok, ACCENT).clicked() {
+        let resp = match color {
+            Some(base) => colored_button(ui, c.icon(), size, &tip, self.cmd_active(c), avail == Avail::Ok, base, self.shell.used.contains(c.key())),
+            None => icons::button(ui, c.icon(), size, &tip, self.cmd_active(c), avail == Avail::Ok, ACCENT),
+        };
+        if resp.clicked() {
+            self.shell.used.insert(c.key());
             self.cmd_run(ctx, c);
         }
     }
 
-    /// Ablaufbalken: fünf Schritte, der gewählte ist hervorgehoben, erledigte tragen ein Häkchen.
+    /// Ablaufbalken: fünf farbige Schritte. Noch nicht erledigte Schritte sind pastell, erledigte
+    /// kräftig mit Häkchen; der gewählte Schritt trägt einen dunklen Rahmen.
     fn stepper(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::hover());
         let n = PHASES.len();
         let seg = w / n as f32;
-        let muted = ui.visuals().weak_text_color();
-        let text = ui.visuals().text_color();
-        let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
         for (i, key) in PHASES.iter().enumerate() {
-            let r = Rect::from_min_size(rect.min + Vec2::new(seg * i as f32, 0.0), Vec2::new(seg, rect.height()));
+            let cell = Rect::from_min_size(rect.min + Vec2::new(seg * i as f32, 0.0), Vec2::new(seg, rect.height()));
+            let r = cell.shrink2(Vec2::new(STEP_GAP / 2.0, 1.0));
             let id = ui.id().with(("phase", i));
             let resp = ui.interact(r, id, Sense::click());
             let selected = self.shell.phase == i;
             let done = self.phase_done(i);
             let locked = (i >= 1 && self.project.is_none()) || (i >= 2 && self.surface.is_none());
+            let base = colors::phase(i);
+            let fill = if done {
+                if resp.hovered() { colors::dark(base) } else { base }
+            } else if locked && !selected {
+                colors::pastel(base, colors::OFF_WHITE)
+            } else if resp.hovered() {
+                colors::pastel(base, colors::HOVER_WHITE)
+            } else {
+                colors::pastel(base, colors::PASTEL_WHITE)
+            };
+            let (text, sub) = if done {
+                (Color32::WHITE, Color32::from_white_alpha(215))
+            } else if locked && !selected {
+                (colors::TEXT_OFF, colors::TEXT_OFF)
+            } else {
+                (colors::TEXT_ON_PASTEL, colors::dark(base))
+            };
             let p = ui.painter();
-            if i + 1 < n {
-                let y = r.center().y;
-                p.line_segment([Pos2::new(r.left() + 28.0 + 90.0, y), Pos2::new(r.right() - 10.0, y)], Stroke::new(2.0, if done { DONE } else { line }));
-            }
-            if selected || resp.hovered() {
-                p.rect_filled(r.shrink2(Vec2::new(2.0, 1.0)), 8, if selected { ACCENT.gamma_multiply(0.12) } else { ui.visuals().widgets.hovered.weak_bg_fill });
+            p.rect_filled(r, 8, fill);
+            if selected {
+                p.rect_stroke(r, 8, Stroke::new(2.5, colors::dark(base)), StrokeKind::Inside);
             }
             let c = Pos2::new(r.left() + 22.0, r.center().y);
-            let col = if done && !selected { DONE } else if selected { ACCENT } else { muted };
             if done {
-                p.circle_filled(c, 11.0, DONE);
-                icons::paint(p, "check", Rect::from_center_size(c, Vec2::splat(14.0)), Color32::WHITE);
+                p.circle_filled(c, 11.0, Color32::WHITE);
+                icons::paint(p, "check", Rect::from_center_size(c, Vec2::splat(14.0)), base);
             } else if selected {
-                p.circle_filled(c, 11.0, ACCENT);
+                p.circle_filled(c, 11.0, base);
                 p.text(c, Align2::CENTER_CENTER, (i + 1).to_string(), FontId::proportional(12.0), Color32::WHITE);
             } else {
+                let col = if locked { colors::TEXT_OFF } else { colors::dark(base) };
                 p.circle_stroke(c, 11.0, Stroke::new(1.5, col));
                 p.text(c, Align2::CENTER_CENTER, (i + 1).to_string(), FontId::proportional(12.0), col);
             }
-            let tc = if locked && !selected { muted.gamma_multiply(0.7) } else if selected { text } else { text.gamma_multiply(0.85) };
-            p.text(Pos2::new(c.x + 18.0, r.center().y - 7.0), Align2::LEFT_CENTER, t(&format!("phase.{}", key)), FontId::proportional(14.0), tc);
-            p.text(Pos2::new(c.x + 18.0, r.center().y + 8.0), Align2::LEFT_CENTER, t(&format!("phase.{}.sub", key)), FontId::proportional(10.5), muted);
+            p.text(Pos2::new(c.x + 18.0, r.center().y - 7.0), Align2::LEFT_CENTER, t(&format!("phase.{}", key)), FontId::proportional(14.0), text);
+            p.text(Pos2::new(c.x + 18.0, r.center().y + 8.0), Align2::LEFT_CENTER, t(&format!("phase.{}.sub", key)), FontId::proportional(10.5), sub);
             if resp.clicked() {
                 self.shell.phase = i;
             }
@@ -304,12 +349,13 @@ impl DgmApp {
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (gkey, cmds) in groups(phase) {
-                ui.label(egui::RichText::new(t(gkey).to_uppercase()).size(11.0).color(muted).strong());
+                let gc = colors::group(gkey);
+                ui.label(egui::RichText::new(t(gkey).to_uppercase()).size(11.0).color(colors::dark(gc)).strong());
                 ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                     for c in cmds {
-                        self.tile(ui, ctx, c);
+                        self.tile(ui, ctx, c, gc);
                     }
                 });
                 ui.add_space(8.0);
@@ -317,23 +363,30 @@ impl DgmApp {
         });
     }
 
-    fn tile(&mut self, ui: &mut Ui, ctx: &egui::Context, c: Cmd) {
+    /// Kachel im Aufgabenfeld in der Farbe ihrer Gruppe: pastell, beim Überfahren kräftiger,
+    /// aktiv (Werkzeug läuft, Fenster offen) in der Grundfarbe mit weißer Schrift.
+    fn tile(&mut self, ui: &mut Ui, ctx: &egui::Context, c: Cmd, base: Color32) {
         let avail = self.cmd_avail(c);
         let on = self.cmd_active(c);
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(86.0, 68.0), Sense::click());
-        let v = ui.visuals();
+        let (rect, resp) = ui.allocate_exact_size(TILE_SIZE, Sense::click());
         let ok = avail == Avail::Ok;
-        let fill = if on { ACCENT.gamma_multiply(0.15) } else if resp.hovered() && ok { v.widgets.hovered.weak_bg_fill } else { v.widgets.inactive.weak_bg_fill };
-        let stroke = if on { Stroke::new(1.5, ACCENT) } else { Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color) };
-        let tcol = if ok { v.text_color() } else { v.weak_text_color().gamma_multiply(0.8) };
-        let icol = if on { ACCENT } else if ok { v.text_color() } else { v.weak_text_color().gamma_multiply(0.7) };
+        let (fill, stroke, fg) = if !ok {
+            (colors::pastel(base, colors::OFF_WHITE), Stroke::new(1.0, colors::pastel(base, colors::PASTEL_WHITE)), colors::TEXT_OFF)
+        } else if on {
+            (base, Stroke::new(1.5, colors::dark(base)), Color32::WHITE)
+        } else if resp.hovered() {
+            (colors::pastel(base, colors::HOVER_WHITE), Stroke::new(1.0, base), colors::TEXT_ON_PASTEL)
+        } else {
+            (colors::pastel(base, colors::PASTEL_WHITE), Stroke::new(1.0, colors::pastel(base, colors::HOVER_WHITE)), colors::TEXT_ON_PASTEL)
+        };
+        let icol = if !ok { colors::TEXT_OFF } else if on { Color32::WHITE } else { colors::dark(base) };
         let p = ui.painter();
         p.rect_filled(rect, 8, fill);
         p.rect_stroke(rect, 8, stroke, StrokeKind::Inside);
         icons::paint(p, c.icon(), Rect::from_center_size(rect.center_top() + Vec2::new(0.0, 20.0), Vec2::splat(24.0)), icol);
-        let galley = p.layout(c.name().to_string(), FontId::proportional(11.5), tcol, rect.width() - 8.0);
+        let galley = p.layout(c.name().to_string(), FontId::proportional(11.5), fg, rect.width() - 8.0);
         let pos = Pos2::new(rect.center().x - galley.size().x / 2.0, rect.top() + 36.0);
-        p.galley(pos, galley, tcol);
+        p.galley(pos, galley, fg);
         let tip = match avail {
             Avail::Ok => c.name().to_string(),
             Avail::Off(r) => format!("{}\n{}", c.name(), r),
@@ -349,11 +402,11 @@ impl DgmApp {
         if r.width() < 10.0 {
             return;
         }
-        egui::Area::new(egui::Id::new("ansicht")).order(egui::Order::Foreground).fixed_pos(r.left_top() + Vec2::new(10.0, 10.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("ansicht")).order(egui::Order::Middle).fixed_pos(r.left_top() + Vec2::new(10.0, 10.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).corner_radius(10).inner_margin(4).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for c in [Cmd::Pan, Cmd::ZoomIn, Cmd::ZoomOut, Cmd::ZoomRect, Cmd::ZoomFit] {
-                        self.cmd_button(ui, ctx, c, 20.0);
+                        self.cmd_button(ui, ctx, c, 20.0, None);
                     }
                 });
             });
@@ -463,4 +516,28 @@ fn phase_done_hint(app: &DgmApp, phase: usize) -> bool {
         1 => app.surface.is_some(),
         _ => false,
     }
+}
+
+/// Farbiger Symbolknopf: pastell, solange er nicht benutzt wurde, danach in der Grundfarbe mit
+/// weißem Symbol. Eingeschaltet (`on`) trägt er einen dunklen Rahmen.
+#[allow(clippy::too_many_arguments)]
+fn colored_button(ui: &mut Ui, name: &str, size: f32, tip: &str, on: bool, enabled: bool, base: Color32, used: bool) -> egui::Response {
+    let pad = 6.0;
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size + 2.0 * pad), sense);
+    let hover = enabled && resp.hovered();
+    let (fill, icol) = if !enabled {
+        (colors::pastel(base, colors::OFF_WHITE), colors::TEXT_OFF)
+    } else if used {
+        (if hover { colors::dark(base) } else { base }, Color32::WHITE)
+    } else {
+        (colors::pastel(base, if hover { colors::HOVER_WHITE } else { colors::PASTEL_WHITE }), colors::dark(base))
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 8.0, fill);
+    if on {
+        p.rect_stroke(rect, 8.0, Stroke::new(2.0, colors::dark(base)), StrokeKind::Inside);
+    }
+    icons::paint(p, name, rect.shrink(pad), icol);
+    resp.on_hover_text(tip)
 }

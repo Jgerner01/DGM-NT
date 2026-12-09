@@ -7,6 +7,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod cmd;
+mod colors;
+mod edit;
 mod icons;
 mod shell;
 mod texts;
@@ -134,6 +136,8 @@ enum Tool {
     PNrPos,
     /// Koordinatenfenster am Bildschirm digitalisieren (zwei Eckpunkte)
     WindowPick,
+    /// Punkt anklicken und in der Maske „Punkt bearbeiten“ ändern
+    PtEdit,
 }
 
 impl Tool {
@@ -162,6 +166,7 @@ impl Tool {
             Tool::LabelManual => "Höhenlinienbeschriftung manuell: auf eine Höhenlinie klicken.",
             Tool::PNrPos => "Punktnummer-Position: Punkt anklicken, die Nummer wandert weiter.",
             Tool::WindowPick => "Koordinatenfenster digitalisieren: 1. Ecke und 2. Ecke (diagonal gegenüber) anklicken. Rechte Maustaste oder Esc = abbrechen.",
+            Tool::PtEdit => "Punkt bearbeiten: Punkt anklicken, dann Nummer, Lage, Höhe, Code oder Status in der Maske ändern.",
         }
     }
 }
@@ -506,6 +511,8 @@ pub struct DgmApp {
     show_about: bool,
     updater: crate::update::Updater,
     shell: shell::ShellState,
+    /// Punkttabelle, Punktmaske, Höhenangleichung, Einlesen der Linien-Textdateien
+    ed: edit::EditState,
     confirm: Option<Confirm>,
     blink: Option<(usize, Instant)>,
     // screenshot mode
@@ -598,6 +605,7 @@ impl DgmApp {
             show_about: false,
             updater: crate::update::Updater::default(),
             shell: Default::default(),
+            ed: Default::default(),
             confirm: None,
             blink: None,
             screenshot,
@@ -2189,10 +2197,16 @@ impl DgmApp {
             }
             std::fs::rename(&tmp, &path).is_ok()
         };
+        // Bruchkanten und Umring zusätzlich als eigene Textdateien
+        let lines_ok = ok && pr.write_line_files().is_ok();
         self.last_save = Instant::now();
         if ok {
             self.dirty = false;
-            self.last_save_text = format!("gespeichert {}", clock());
+            self.last_save_text = if lines_ok {
+                format!("gespeichert {}", clock())
+            } else {
+                format!("gespeichert {} – Bruchkanten-/Umringdatei nicht schreibbar!", clock())
+            };
         } else {
             self.last_save_text = "Autospeichern fehlgeschlagen!".into();
         }
@@ -2678,6 +2692,11 @@ impl DgmApp {
                     );
                 }
             },
+            Tool::PtEdit => {
+                if let Some(i) = self.nearest_point(w, false) {
+                    self.open_point_edit(i);
+                }
+            }
             Tool::PtToggle => {
                 if let Some(i) = self.nearest_point(w, false) {
                     self.checkpoint();
@@ -3627,7 +3646,11 @@ impl DgmApp {
             changed_fill |= ui.checkbox(&mut l.shade, "Schummerung (Licht von NW)").changed();
             ui.checkbox(&mut l.contours, "Höhenlinien");
             ui.checkbox(&mut l.labels, "Höhenlinien-Beschriftung");
-            ui.checkbox(&mut l.points, "Punkte");
+            let mut table = false;
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut l.points, "Punkte");
+                table = ui.small_button("Tabelle …").on_hover_text(format!("Punkttabelle öffnen (bis {} Punkte bearbeitbar)", group_thousands(edit::MAX_TABLE_EDIT_POINTS as u64))).clicked();
+            });
             ui.indent("pt", |ui| {
                 ui.checkbox(&mut l.numbers, "Punktnummern");
                 ui.checkbox(&mut l.heights, "Punkthöhen");
@@ -3644,6 +3667,9 @@ impl DgmApp {
             ui.checkbox(&mut l.minimap, "Übersichtskarte");
             if changed_fill {
                 self.rebuild_fill();
+            }
+            if table && self.project.is_some() {
+                self.open_point_table();
             }
             ui.separator();
             ui.strong("Werkzeug");
@@ -3873,7 +3899,7 @@ impl DgmApp {
             // highlight the point that would be caught
             if !matches!(self.tool, Tool::View | Tool::ZoomRect | Tool::WindowPick | Tool::HeightPick | Tool::Profile | Tool::LabelManual | Tool::TriToggle | Tool::TriFlip) {
                 if let Some(w) = self.hover {
-                    if let Some(i) = self.nearest_point(w, !matches!(self.tool, Tool::PtToggle | Tool::PNrPos)) {
+                    if let Some(i) = self.nearest_point(w, !matches!(self.tool, Tool::PtToggle | Tool::PNrPos | Tool::PtEdit)) {
                         painter.circle_stroke(sp(i), 9.0, Stroke::new(1.5, Color32::from_rgb(0, 120, 255)));
                         let p = &pr.st.points[i];
                         render::halo_text(&painter, sp(i) + Vec2::new(12.0, -12.0), Align2::LEFT_BOTTOM, &format!("{}  {:.2}", p.name, p.z), 13.0, Color32::BLACK, Color32::WHITE);
@@ -3881,6 +3907,7 @@ impl DgmApp {
                 }
             }
         }
+        self.draw_edit_marker(&painter, rect);
         if self.print.open {
             self.draw_print_frame(&painter, rect);
         } else {
@@ -5026,6 +5053,7 @@ impl eframe::App for DgmApp {
         egui::CentralPanel::no_frame().show(ui, |ui| self.map_ui(ui));
         self.shell_overlay(&ctx);
         self.dialogs(&ctx);
+        self.edit_windows(&ctx);
         self.notice_window(&ctx);
         self.dxfz_window(&ctx);
         self.job_window(&ctx);

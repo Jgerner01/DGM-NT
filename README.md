@@ -9,6 +9,10 @@ dazu stufenloser Vektor-Zoom, Autospeichern und ein Modellvergleich.
   (`<Projekt>.dgmnt.json`), Rückgängig/Wiederholen; ein- und mehrteilige GeoTIFF-Höhenraster lassen sich als GM1 exportieren.
 - **Modell:** Vermaschung mit Bruchkanten, Umring und Inringen, glatte Modellfläche ohne Überschwingen, Höhenlinien
   mit Zähllinien und Beschriftung, Höhenfarben mit Schummerung, 3D-Ansicht, bemaßte Längs- und Querprofile (PDF auf A4/A3/Rolle, überhöhtes DXF), Volumen über Bezugshöhe.
+- **Bearbeiten:** editierbare Punkttabelle (bis 10 000 Punkte), Punkt in der Karte wählen und ändern, Höhe eines
+  Modells von Hand angleichen und als eigenständige Kopie aller Projektdateien speichern; Bruchkanten und Umring
+  werden zusätzlich als eigene Textdateien (`<Projekt>_Bruchkanten.txt`, `<Projekt>_Umring.txt`) gespeichert und
+  lassen sich einzeln wieder einlesen.
 - **Analyse – Modellvergleich:** zweites Modell einlesen, gemeinsamer Umring, Auftrags- und Abtragsvolumen aus
   Dreiecksprismen (mit Auflockerungsfaktoren, Standard 1,1 und 1,5), Höhenunterschied als Farbschema und Isolinien,
   Differenzmodell als GM1 speichern.

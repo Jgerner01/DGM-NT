@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::files;
+use crate::linefiles::{self, LineGroup, LinePoint};
 use crate::job::ProgressFn;
 
 /// Limits of the GM9 reader in the original (0x50793c).
@@ -212,6 +213,58 @@ pub struct ProjectState {
     pub saved_unix: u64,
 }
 
+/// Lagetoleranz (m), innerhalb der ein Linienpunkt aus einer Textdatei einem Projektpunkt entspricht.
+pub const LINE_MATCH_TOL_M: f64 = 0.005;
+
+/// Ergebnis des Einlesens einer Bruchkanten- oder Umringdatei.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LineImport {
+    /// übernommene Linien bzw. Ringe
+    pub lines: usize,
+    /// Linien mit zu wenigen zuordenbaren Punkten
+    pub skipped: usize,
+    /// über die Lage (andere Nummer) zugeordnete Punkte
+    pub by_position: usize,
+    /// neu angelegte Punkte (Nummer und Lage unbekannt)
+    pub added: usize,
+    /// Punkte ohne Koordinaten, deren Nummer es im Projekt nicht gibt
+    pub missing: usize,
+}
+
+impl LineImport {
+    pub fn message(&self, what: &str) -> String {
+        let mut s = format!("{}: {} übernommen", what, self.lines);
+        if self.skipped > 0 {
+            s += &format!(", {} übergangen (weniger als nötig Punkte)", self.skipped);
+        }
+        if self.by_position > 0 {
+            s += &format!(", {} Punkte über die Lage zugeordnet", self.by_position);
+        }
+        if self.added > 0 {
+            s += &format!(", {} Punkte neu angelegt", self.added);
+        }
+        if self.missing > 0 {
+            s += &format!(", {} Punktnummern nicht gefunden", self.missing);
+        }
+        s + "."
+    }
+}
+
+/// Alle Höhen eines Projektstands um `dz` verschieben (Punkte, manuelle Beschriftungen,
+/// Höhenbereich der Parameter, falls gesetzt).
+pub fn shift_heights(st: &mut ProjectState, dz: f64) {
+    for p in &mut st.points {
+        p.z += dz;
+    }
+    for l in &mut st.manual_labels {
+        l.z += dz;
+    }
+    if st.params.h_low != 0.0 || st.params.h_high != 0.0 {
+        st.params.h_low += dz;
+        st.params.h_high += dz;
+    }
+}
+
 pub struct Project {
     pub dir: PathBuf,
     pub st: ProjectState,
@@ -322,6 +375,187 @@ impl Project {
         Ok(())
     }
 
+    // ---------------------------------------------------------------- Linien als Textdateien
+
+    fn line_group(&self, idx: &[usize], soft: bool) -> LineGroup {
+        let pts = idx
+            .iter()
+            .map(|&i| {
+                let p = &self.st.points[i];
+                LinePoint { name: p.name.clone(), xyz: Some([p.x, p.y, p.z]) }
+            })
+            .collect();
+        LineGroup { pts, soft }
+    }
+
+    /// Bruchkanten- und Umringdatei neben die Projektdateien schreiben (auch leer, damit die Dateien
+    /// immer den aktuellen Stand zeigen).
+    pub fn write_line_files(&self) -> std::io::Result<()> {
+        let bl: Vec<LineGroup> = self.st.breaklines.iter().map(|b| self.line_group(&b.pts, b.soft)).collect();
+        let head = |what: &str| {
+            vec![
+                format!("DGM-NT {} – Projekt {}", what, self.st.name),
+                "Punktnummer Rechtswert Hochwert Höhe; # = Ende (hart), ## = Ende (weich)".to_string(),
+            ]
+        };
+        linefiles::write(&linefiles::break_path(&self.dir, &self.st.name), &head("Bruchkanten"), &bl)?;
+        let mut rings = Vec::new();
+        if !self.st.umring.is_empty() || !self.st.inrings.is_empty() {
+            rings.push(self.line_group(&self.st.umring, false));
+            for r in &self.st.inrings {
+                rings.push(self.line_group(r, false));
+            }
+        }
+        let mut h = head("Umring");
+        h.push("erster Ring = Umring, weitere Ringe = Inringe".to_string());
+        linefiles::write(&linefiles::ring_path(&self.dir, &self.st.name), &h, &rings)
+    }
+
+    /// Freie Punktnummer: die gewünschte, sonst die nächste freie Zahl nach der größten Nummer.
+    pub fn unique_name(&self, want: &str) -> String {
+        if !want.is_empty() && !self.index.contains_key(want) {
+            return want.to_string();
+        }
+        let mut n = self.st.points.iter().filter_map(|p| p.name.parse::<u64>().ok()).max().unwrap_or(0) + 1;
+        while self.index.contains_key(&n.to_string()) {
+            n += 1;
+        }
+        n.to_string()
+    }
+
+    /// Punkt in der Nähe einer Lage (innerhalb `tol`), der nächste gewinnt.
+    fn point_near(&self, x: f64, y: f64, tol: f64) -> Option<usize> {
+        let mut best: Option<(f64, usize)> = None;
+        for (i, p) in self.st.points.iter().enumerate() {
+            let d = (p.x - x).hypot(p.y - y);
+            if d <= tol && best.map_or(true, |b| d < b.0) {
+                best = Some((d, i));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// Linienpunkte den Projektpunkten zuordnen: gleiche Nummer an gleicher Lage, sonst gleiche Lage,
+    /// sonst wird ein neuer Punkt angelegt. Punkte ohne Koordinaten und ohne passende Nummer fehlen.
+    fn resolve_line(&mut self, g: &LineGroup, rep: &mut LineImport) -> Vec<usize> {
+        let mut out = Vec::with_capacity(g.pts.len());
+        for lp in &g.pts {
+            let by_name = self.index.get(&lp.name).copied();
+            let idx = match (by_name, lp.xyz) {
+                (Some(i), None) => Some(i),
+                (Some(i), Some([x, y, _])) if (self.st.points[i].x - x).hypot(self.st.points[i].y - y) <= LINE_MATCH_TOL_M => Some(i),
+                (_, Some([x, y, z])) => match self.point_near(x, y, LINE_MATCH_TOL_M) {
+                    Some(i) => {
+                        rep.by_position += 1;
+                        Some(i)
+                    }
+                    None => {
+                        let name = self.unique_name(&lp.name);
+                        self.st.points.push(Point { name: name.clone(), x, y, z, code: String::new(), active: true, label_pos: 0, added: true });
+                        let i = self.st.points.len() - 1;
+                        self.index.insert(name, i);
+                        rep.added += 1;
+                        Some(i)
+                    }
+                },
+                (None, None) => {
+                    rep.missing += 1;
+                    None
+                }
+            };
+            if let Some(i) = idx {
+                if out.last() != Some(&i) {
+                    out.push(i);
+                }
+            }
+        }
+        out
+    }
+
+    /// Bruchkanten aus einer Textdatei übernehmen (ersetzen oder anhängen).
+    pub fn import_breaklines(&mut self, groups: &[LineGroup], replace: bool) -> LineImport {
+        let mut rep = LineImport::default();
+        if replace {
+            self.st.breaklines.clear();
+        }
+        for g in groups {
+            let pts = self.resolve_line(g, &mut rep);
+            if pts.len() >= 2 {
+                self.st.breaklines.push(Polyline { pts, soft: g.soft });
+                rep.lines += 1;
+            } else {
+                rep.skipped += 1;
+            }
+        }
+        rep
+    }
+
+    /// Umring und Inringe aus einer Textdatei übernehmen (ersetzt die bisherigen Ringe).
+    pub fn import_rings(&mut self, groups: &[LineGroup]) -> LineImport {
+        let mut rep = LineImport::default();
+        let mut rings = Vec::new();
+        for g in groups.iter().take(MAX_INRINGS + 1) {
+            let mut pts = self.resolve_line(g, &mut rep);
+            if pts.len() > 1 && pts.first() == pts.last() {
+                pts.pop();
+            }
+            if pts.len() >= 3 {
+                rings.push(pts);
+                rep.lines += 1;
+            } else {
+                rep.skipped += 1;
+            }
+        }
+        rep.skipped += groups.len().saturating_sub(MAX_INRINGS + 1);
+        let mut it = rings.into_iter();
+        self.st.umring = it.next().unwrap_or_default();
+        self.st.inrings = it.collect();
+        rep
+    }
+
+    // ---------------------------------------------------------------- Höhenangleichung
+
+    /// Kopie des Modells mit um `dz` verschobenen Höhen als eigenständiges Projekt schreiben:
+    /// GM0, GM1, GM2, GM9, GMG, Bruchkanten- und Umringdatei und der Projektstand (.dgmnt.json).
+    /// Gibt die geschriebenen Dateien zurück.
+    pub fn write_height_copy(&self, dir: &Path, name: &str, dz: f64) -> Result<Vec<PathBuf>, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Kein Name für die Kopie angegeben.".into());
+        }
+        if name.chars().any(|c| "\\/:*?\"<>|".contains(c)) {
+            return Err(format!("Der Name „{}“ enthält Zeichen, die in Dateinamen nicht erlaubt sind.", name));
+        }
+        if dir == self.dir && name.eq_ignore_ascii_case(&self.st.name) {
+            return Err("Die Kopie braucht einen anderen Namen als das Original.".into());
+        }
+        let mut st = self.st.clone();
+        st.name = name.to_string();
+        shift_heights(&mut st, dz);
+        st.saved_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let copy = Project { dir: dir.to_path_buf(), st, index: self.index.clone() };
+        let err = |e: std::io::Error| format!("Kopie {}: {}", name, e);
+        std::fs::create_dir_all(dir).map_err(err)?;
+        let gm1 = dir.join(format!("{}.gm1", name));
+        files::write_gm1_points(&gm1, copy.st.points.iter(), copy.st.params.scale_xy, copy.st.params.scale_h).map_err(err)?;
+        copy.write_original_files().map_err(err)?;
+        copy.write_line_files().map_err(err)?;
+        // Projektstand zuletzt: er ist dann neuer als die GM1 und wird beim Öffnen bevorzugt
+        let json = serde_json::to_string(&copy.st).map_err(|e| format!("Kopie {}: {}", name, e))?;
+        let auto = copy.autosave_path();
+        std::fs::write(&auto, json).map_err(err)?;
+        let mut out = vec![gm1];
+        for ext in ["gm0", "gm2", "gm9", "gmg"] {
+            if let Some(p) = files::find_ext(dir, name, ext) {
+                out.push(p);
+            }
+        }
+        out.push(linefiles::break_path(dir, name));
+        out.push(linefiles::ring_path(dir, name));
+        out.push(auto);
+        Ok(out)
+    }
+
     /// Signed area (positive = counter-clockwise).
     pub fn ring_area(&self, r: &[usize]) -> f64 {
         let mut a = 0.0;
@@ -409,5 +643,86 @@ impl Project {
         };
         pr.rebuild_index();
         pr
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn small() -> Project {
+        let mut pr = Project::demo();
+        pr.st.points.truncate(20);
+        pr.st.breaklines = vec![Polyline { pts: vec![0, 1, 2], soft: true }];
+        pr.st.umring = vec![3, 4, 5, 6];
+        pr.st.inrings = vec![vec![7, 8, 9]];
+        pr.rebuild_index();
+        pr
+    }
+
+    #[test]
+    fn line_files_round_trip_by_name() {
+        let dir = std::env::temp_dir().join(format!("dgmnt-model-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pr = small();
+        pr.dir = dir.clone();
+        pr.write_line_files().unwrap();
+        let bl = linefiles::read(&linefiles::break_path(&dir, &pr.st.name)).unwrap();
+        let rg = linefiles::read(&linefiles::ring_path(&dir, &pr.st.name)).unwrap();
+        let mut other = small();
+        other.st.breaklines.clear();
+        other.st.umring.clear();
+        other.st.inrings.clear();
+        let r1 = other.import_breaklines(&bl, true);
+        let r2 = other.import_rings(&rg);
+        assert_eq!(r1, LineImport { lines: 1, ..Default::default() });
+        assert_eq!(r2, LineImport { lines: 2, ..Default::default() });
+        assert_eq!(other.st.breaklines[0].pts, vec![0, 1, 2]);
+        assert!(other.st.breaklines[0].soft);
+        assert_eq!(other.st.umring, vec![3, 4, 5, 6]);
+        assert_eq!(other.st.inrings, vec![vec![7, 8, 9]]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn line_import_matches_position_and_adds_unknown_points() {
+        let mut pr = small();
+        let p0 = pr.st.points[0].clone();
+        let g = LineGroup {
+            pts: vec![
+                LinePoint { name: "X1".into(), xyz: Some([p0.x + 0.001, p0.y, p0.z]) },
+                LinePoint { name: p0.name.clone(), xyz: Some([p0.x + 50.0, p0.y + 50.0, 1.0]) },
+            ],
+            soft: false,
+        };
+        let n = pr.st.points.len();
+        let rep = pr.import_breaklines(&[g], false);
+        assert_eq!(rep.by_position, 1);
+        assert_eq!(rep.added, 1);
+        assert_eq!(pr.st.points.len(), n + 1);
+        // die neue Lage bekommt eine freie Nummer, weil die Nummer schon vergeben ist
+        assert_ne!(pr.st.points[n].name, p0.name);
+        assert_eq!(pr.st.breaklines.last().unwrap().pts, vec![0, n]);
+    }
+
+    #[test]
+    fn height_copy_writes_all_files_with_shifted_heights() {
+        let dir = std::env::temp_dir().join(format!("dgmnt-model-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pr = small();
+        pr.dir = dir.clone();
+        let files_out = pr.write_height_copy(&dir, "Kopie", 0.25).unwrap();
+        for f in &files_out {
+            assert!(f.exists(), "fehlt: {}", f.display());
+        }
+        let copy = Project::load_original(dir.clone(), "Kopie").unwrap();
+        assert_eq!(copy.st.points.len(), pr.st.points.len());
+        assert!((copy.st.points[0].z - (pr.st.points[0].z + 0.25)).abs() < 0.001);
+        assert_eq!(copy.st.breaklines.len(), 1);
+        assert_eq!(copy.st.umring.len(), 4);
+        let st: ProjectState = serde_json::from_str(&std::fs::read_to_string(dir.join("Kopie.dgmnt.json")).unwrap()).unwrap();
+        assert_eq!(st.name, "Kopie");
+        assert!(pr.write_height_copy(&dir, &pr.st.name.clone(), 1.0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3,9 +3,9 @@
 //! Autor:    Johann Gerner
 
 /// Anzeigename
-pub const PROGRAMM: &str = "DGM-NT (Claude)";
+pub const PROGRAMM: &str = "DGM-NT";
 /// Präfix der Release-Pakete: <PAKET>-v<Version>-win-x64.zip
-pub const PAKET: &str = "DGM-NT-Claude";
+pub const PAKET: &str = "DGM-NT";
 /// GitHub-Repository „Besitzer/Name“ (muss öffentlich sein, sonst findet die Update-Suche nichts)
 pub const REPOSITORY: &str = "Jgerner01/DGM-NT";
 /// Programmdatei, die im Paket enthalten sein muss und nach dem Update neu gestartet wird

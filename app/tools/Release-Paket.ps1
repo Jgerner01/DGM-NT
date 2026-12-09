@@ -12,8 +12,8 @@ param(
 )
 
 # --- projektabhaengig ---------------------------------------------------------------------------
-$Programm   = "DGM-NT (Claude)"
-$Paket      = "DGM-NT-Claude"
+$Programm   = "DGM-NT"
+$Paket      = "DGM-NT"
 $Repository = "Jgerner01/DGM-NT"
 $CargoArgs  = @()
 $Programme  = @("dgm-nt.exe")
