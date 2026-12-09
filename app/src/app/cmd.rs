@@ -26,6 +26,7 @@ commands! {
     ProjectOpen, "data.project.open", "folder";
     PointsOpen, "data.points.open", "points-file";
     GeotiffToGm1, "data.geotiff", "raster-import";
+    XyzToGm1, "data.xyz", "xyz-import";
     DxfAddZ, "data.dxf.addz", "dxf-z";
     PointsRead, "data.points.read", "import";
     OriginalReload, "data.original.reload", "reload";
@@ -143,8 +144,8 @@ impl DgmApp {
         let need_model = if !proj { need_project } else { Avail::Off(texts::t("req.model")) };
         let need_second = if !model { need_model } else { Avail::Off(texts::t("req.second")) };
         match c {
-            ProjectOpen | PointsOpen | GeotiffToGm1 | Settings | Help | About | Update | Exit | Search | Layers | ZoomIn | ZoomOut | ZoomFit | ZoomRect | Pan => {
-                if self.job.is_some() && matches!(c, ProjectOpen | PointsOpen | GeotiffToGm1) {
+            ProjectOpen | PointsOpen | GeotiffToGm1 | XyzToGm1 | Settings | Help | About | Update | Exit | Search | Layers | ZoomIn | ZoomOut | ZoomFit | ZoomRect | Pan => {
+                if self.job.is_some() && matches!(c, ProjectOpen | PointsOpen | GeotiffToGm1 | XyzToGm1) {
                     Avail::Off(texts::t("req.busy"))
                 } else {
                     Avail::Ok
@@ -246,6 +247,7 @@ impl DgmApp {
             PtTable => self.ed.table_open,
             HeightAdjust => self.ed.height.is_some(),
             Versions => self.vs.open,
+            XyzToGm1 => self.xyz.is_some(),
             TriToggle => self.tool == Tool::TriToggle,
             TriFlip => self.tool == Tool::TriFlip,
             TriCreate => self.tool == Tool::TriCreate,
@@ -315,6 +317,7 @@ impl DgmApp {
                 }
             }
             GeotiffToGm1 => self.geotiff_to_gm1(),
+            XyzToGm1 => self.open_xyz(),
             DxfAddZ => self.dxfz.open = true,
             PointsRead | OriginalReload => self.confirm = Some(Confirm::ReloadOriginal),
             SaveNow => {

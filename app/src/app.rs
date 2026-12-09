@@ -10,6 +10,7 @@ mod cmd;
 mod colors;
 mod edit;
 mod versions_ui;
+mod xyz_ui;
 mod icons;
 mod shell;
 mod texts;
@@ -379,6 +380,7 @@ enum JobDone {
     Loaded(Box<Loaded>),
     Meshed(Box<Meshed>),
     Converted { result: Result<usize, String>, inputs: usize, output: PathBuf },
+    Xyz(Box<xyz_ui::XyzDone>),
 }
 
 struct Job {
@@ -537,6 +539,8 @@ pub struct DgmApp {
     ed: edit::EditState,
     /// Versionen des Modells (Fenster „Versionen“)
     vs: versions_ui::VersionsState,
+    /// Fenster „XYZ-Höhendaten → GM1“
+    xyz: Option<xyz_ui::XyzForm>,
     confirm: Option<Confirm>,
     blink: Option<(usize, Instant)>,
     // screenshot mode
@@ -633,6 +637,7 @@ impl DgmApp {
             shell: Default::default(),
             ed: Default::default(),
             vs: Default::default(),
+            xyz: None,
             confirm: None,
             blink: None,
             screenshot,
@@ -2428,6 +2433,7 @@ impl DgmApp {
         match res {
             Ok(JobDone::Loaded(l)) => self.finish_load(*l),
             Ok(JobDone::Meshed(m)) => self.finish_mesh(*m),
+            Ok(JobDone::Xyz(d)) => self.finish_xyz(*d),
             Ok(JobDone::Converted { result, inputs, output }) => {
                 self.status = match result {
                     Ok(count) => {
@@ -5171,6 +5177,7 @@ impl eframe::App for DgmApp {
         self.dialogs(&ctx);
         self.edit_windows(&ctx);
         self.versions_window(&ctx);
+        self.xyz_window_ui(&ctx);
         self.notice_window(&ctx);
         self.dxfz_window(&ctx);
         self.job_window(&ctx);

@@ -41,6 +41,22 @@ Zeile für Zeile; Vorgaben, falls die Datei fehlt (aus demselben Code):
   Gradwerte werden abgewiesen. Mehrere Dateien werden in der Auswahlreihenfolge in eine gemeinsame GM1 geschrieben,
   mit je eigener Punktzählung und Namen `Kachel_Punkt` (z. B. `2_15`). Für mehrere Dateien müssen die projizierten
   EPSG-Kennungen übereinstimmen bzw. auf allen Dateien fehlen.
+- **XYZ → GM1 (neu in 0.7.4, Module `xyz.rs`, `app/xyz_ui.rs`):** Daten → Einlesen „XYZ → GM1“ (auch unter
+  Vergleichen → Modell). Liest eine oder mehrere XYZ-Dateien (`Rechtswert Hochwert Höhe` je Zeile, z. B. DGM1).
+  Trennzeichen Leerzeichen/Tab, Komma oder Semikolon, Dezimalkomma bei Leerzeichen-/Semikolontrennung; Kommentare
+  (`#`, `;`, `//`), Leer- und Kopfzeilen werden übergangen und gezählt.
+  - Spalten `X Y Z` oder `Nr X Y Z`, aus den ersten Datenzeilen erkannt (erste Spalte keine Zahl, oder der
+    betragsgrößte der ersten vier Werte – der Hochwert – steht an dritter Stelle → `Nr X Y Z`), umschaltbar.
+  - **Automatische Nummerierung** (`X Y Z`): fortlaufend ab einer Startnummer (Vorgabe 1) über alle gewählten Dateien,
+    gezählt werden nur die geschriebenen Punkte im Ausschnitt; die Nummern bleiben eindeutig und rein numerisch.
+    Nummern aus der Datei (`Nr X Y Z`) bekommen bei mehreren Dateien das Präfix `Datei_` (wie GEO-TIFF-Kacheln).
+  - **Ausschnitt** (Rechteck, Ränder eingeschlossen): ganze Datei, Bereich des geladenen Projekts mit Rand
+    (Vorgabe 10 m), Koordinatenfenster der Parameter oder eigene Koordinaten. Nur Punkte im Ausschnitt werden
+    geschrieben (z. B. 1 000 000 Punkte einer 1-km-Kachel → rund 4 100 Punkte um ein 63 × 66-m-Projekt, 0,7 s).
+  - Ausgabe wie GEO-TIFF → GM1 (`Nr R H Z`, drei Nachkommastellen, CR/LF), atomar geschrieben; die GM1 des
+    geladenen Projekts und die XYZ-Dateien selbst werden nicht überschrieben. Ohne Punkt im Ausschnitt: Fehler.
+  - **Danach gleich einlesen:** als Projekt öffnen, als zweites Modell laden (Vergleichen; nur bis 50 000 Punkte)
+    oder nur speichern.
 - **GM2** Bruchkanten: ein Punktname pro Zeile, jedes Polygon endet mit `#`, weiche mit `##` (Handbuch).
 - **GM9** Umring/Inringe (Leseroutine 0x50793c): Punktnamen je Zeile, eine Gruppe endet mit `#`
   (Konstante 0x507e60) oder Dateiende. Erste Gruppe = Umring (max. 8000 Punkte), jede weitere = Inring

@@ -6,7 +6,8 @@ dazu stufenloser Vektor-Zoom, Autospeichern und ein Modellvergleich.
 ## Funktionen
 
 - **Dateien:** liest und schreibt die Projektdateien des Originals (GM0/GM1/GM2/GM9/GMG); Autospeichern alle 60 s
-  (`<Projekt>.dgmnt.json`), Rückgängig/Wiederholen; ein- und mehrteilige GeoTIFF-Höhenraster lassen sich als GM1 exportieren.
+  (`<Projekt>.dgmnt.json`), Rückgängig/Wiederholen; ein- und mehrteilige GeoTIFF-Höhenraster lassen sich als GM1 exportieren; XYZ-Höhendateien werden mit
+  automatischer Nummerierung als GM1 geschrieben, wahlweise nur ein Ausschnitt, und gleich als Projekt oder zweites Modell eingelesen.
 - **Modell:** Vermaschung mit Bruchkanten, Umring und Inringen, glatte Modellfläche ohne Überschwingen, Höhenlinien
   mit Zähllinien und Beschriftung, Höhenfarben mit Schummerung, 3D-Ansicht, bemaßte Längs- und Querprofile (PDF auf A4/A3/Rolle, überhöhtes DXF), Volumen über Bezugshöhe.
 - **Bearbeiten:** editierbare Punkttabelle (bis 10 000 Punkte), Punkt in der Karte wählen und ändern, Höhe eines

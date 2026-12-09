@@ -22,6 +22,7 @@ mod water;
 mod update;
 mod version;
 mod versions;
+mod xyz;
 
 use std::path::PathBuf;
 
