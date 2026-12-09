@@ -25,7 +25,7 @@ static DE: &[(&str, &str)] = &[
     ("cmd.model.mesh.build", "Vermaschen"),
     ("cmd.model.mesh.breaklines", "Bruchkanten einbeziehen"),
     ("cmd.model.auto.run", "Automatischer Ablauf"),
-    ("cmd.model.contour.params", "Höhenlinien"),
+    ("cmd.model.contour.params", "Höhenlinien-Parameter"),
     ("cmd.model.contour.labels", "Beschriftung"),
     ("cmd.model.contour.manual", "Beschriftung manuell"),
     ("cmd.model.pt.toggle", "Punkt aus / an"),

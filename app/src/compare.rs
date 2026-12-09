@@ -27,6 +27,9 @@ use crate::view::{nice_step, View};
 /// Größter Abstand der Ränder, bis zu dem extrapoliert wird (m).
 pub const EXTRAP_MAX: f64 = 0.10;
 const EPS_AREA: f64 = 1e-9;
+/// Größte Teilung je Dreiecksseite beim Vergleich auf der gewölbten Fläche (die Verschneidung beider
+/// Netze wächst mit der Teilung im Quadrat und läuft im Vordergrund)
+pub const CMP_MAX_SUB: usize = 4;
 
 type P2 = [f64; 2];
 type Poly = Vec<P2>;
@@ -188,16 +191,81 @@ struct Tin {
     /// Randkanten (von, nach, Dreieck); das Innere liegt links
     border: Vec<(usize, usize, usize)>,
     area: f64,
+    /// die ersten `n_orig` Punkte sind die Projektpunkte, dahinter folgen Unterteilungspunkte
+    n_orig: usize,
 }
 
 impl Tin {
-    /// Aktive Dreiecke eines Projekts in lokalen Koordinaten (Welt − o).
+    /// Aktive Dreiecke eines Projekts in lokalen Koordinaten (Welt − o), eben.
     fn new(pr: &Project, o: P2) -> Option<Tin> {
         let pts: Vec<[f64; 3]> = pr.st.points.iter().map(|p| [p.x - o[0], p.y - o[1], p.z]).collect();
+        let tris: Vec<[usize; 3]> = pr.st.triangles.iter().filter(|t| t.active && t.v.iter().all(|&i| i < pts.len())).map(|t| t.v).collect();
+        let n = pts.len();
+        Self::from_mesh(pts, tris, n)
+    }
+
+    /// Gewölbte Modellfläche (wie Höhenlinien und Volumen): jedes Dreieck in n² Teildreiecke zerlegt,
+    /// Höhen aus der Fläche. Punkte auf gemeinsamen Kanten werden geteilt, damit der Rand stimmt.
+    fn curved(pr: &Project, o: P2, n: usize) -> Option<Tin> {
+        let s = tin::Surface::new(pr, true);
+        let mut pts: Vec<[f64; 3]> = pr.st.points.iter().map(|p| [p.x - o[0], p.y - o[1], p.z]).collect();
+        let n_orig = pts.len();
+        let mut shared: HashMap<(usize, usize, usize), usize> = HashMap::new();
+        let mut tris = Vec::with_capacity(s.tris.len() * n * n);
+        let mut grid = vec![vec![0usize; n + 1]; n + 1];
+        for (ti, t) in s.tris.iter().enumerate() {
+            let c = t.map(|i| s.pos[i]);
+            for i in 0..=n {
+                for j in 0..=(n - i) {
+                    let l = n - i - j;
+                    // Ecke, Punkt auf einer Kante (über beide Dreiecke gleich) oder innerer Punkt
+                    let edge = |p: usize, q: usize, k: usize| if t[p] < t[q] { (t[p], t[q], k) } else { (t[q], t[p], n - k) };
+                    let key = match (l, i, j) {
+                        (_, 0, 0) => None,
+                        (0, _, 0) | (0, 0, _) => None,
+                        (0, _, _) => Some(edge(1, 2, j)),
+                        (_, 0, _) => Some(edge(0, 2, j)),
+                        (_, _, 0) => Some(edge(0, 1, i)),
+                        _ => None,
+                    };
+                    let corner = if i == 0 && j == 0 { Some(t[0]) } else if l == 0 && j == 0 { Some(t[1]) } else if l == 0 && i == 0 { Some(t[2]) } else { None };
+                    let make = |pts: &mut Vec<[f64; 3]>| {
+                        let b = [l as f64 / n as f64, i as f64 / n as f64, j as f64 / n as f64];
+                        let x = c[0][0] * b[0] + c[1][0] * b[1] + c[2][0] * b[2] + s.ox - o[0];
+                        let y = c[0][1] * b[0] + c[1][1] * b[1] + c[2][1] * b[2] + s.oy - o[1];
+                        pts.push([x, y, s.eval(ti, b)]);
+                        pts.len() - 1
+                    };
+                    grid[i][j] = match (corner, key) {
+                        (Some(v), _) => v,
+                        (None, Some(k)) => match shared.get(&k) {
+                            Some(&v) => v,
+                            None => {
+                                let v = make(&mut pts);
+                                shared.insert(k, v);
+                                v
+                            }
+                        },
+                        (None, None) => make(&mut pts),
+                    };
+                }
+            }
+            for i in 0..n {
+                for j in 0..(n - i) {
+                    tris.push([grid[i][j], grid[i + 1][j], grid[i][j + 1]]);
+                    if i + j + 2 <= n {
+                        tris.push([grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
+                    }
+                }
+            }
+        }
+        Self::from_mesh(pts, tris, n_orig)
+    }
+
+    fn from_mesh(pts: Vec<[f64; 3]>, raw: Vec<[usize; 3]>, n_orig: usize) -> Option<Tin> {
         let mut tris = Vec::new();
         let mut planes = Vec::new();
-        for t in pr.st.triangles.iter().filter(|t| t.active && t.v.iter().all(|&i| i < pts.len())) {
-            let [a, b, c] = t.v;
+        for [a, b, c] in raw {
             let cr = (pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b][1] - pts[a][1]) * (pts[c][0] - pts[a][0]);
             if cr.abs() < 1e-12 {
                 continue;
@@ -218,7 +286,7 @@ impl Tin {
             total += area(&p);
         }
         let cell = ((total / tris.len() as f64).sqrt() * 1.5).max(1e-3);
-        let mut tin = Tin { pts, tris, planes, grid: HashMap::new(), cell, bbox, border: Vec::new(), area: total };
+        let mut tin = Tin { pts, tris, planes, grid: HashMap::new(), cell, bbox, border: Vec::new(), area: total, n_orig };
         for ti in 0..tin.tris.len() {
             let b = poly_bbox(&tin.tri_poly(ti));
             let (i0, j0, i1, j1) = tin.cell_range(b);
@@ -585,6 +653,10 @@ pub struct Compare {
     stats: Option<Stats>,
     vis: Option<Visuals>,
     computed_for: Option<usize>,
+    /// Teilung, mit der zuletzt gerechnet wurde (1 = ebene Dreiecke)
+    computed_sub: usize,
+    /// auf der gewölbten Modellfläche vergleichen (Dreiecksunterteilung des Hauptmodells)
+    pub curved: bool,
     dirty: bool,
     built_key: (f64, f64, bool, u32),
 }
@@ -616,6 +688,8 @@ impl Default for Compare {
             stats: None,
             vis: None,
             computed_for: None,
+            computed_sub: 1,
+            curved: false,
             dirty: true,
             built_key: (-1.0, -1.0, false, 0),
         }
@@ -781,7 +855,7 @@ impl Compare {
     }
 
     pub fn clear(&mut self) {
-        *self = Compare { show_color: self.show_color, show_iso: self.show_iso, stepped: self.stepped, labels: self.labels, ..Default::default() };
+        *self = Compare { show_color: self.show_color, show_iso: self.show_iso, stepped: self.stepped, labels: self.labels, curved: self.curved, ..Default::default() };
     }
 
     pub fn show_tab(&mut self, tab: Tab) {
@@ -806,10 +880,18 @@ impl Compare {
         if pr.st.points.len() < 3 {
             return Err(format!("{}: weniger als 3 Punkte", path.display()));
         }
-        let (tris, _) = tin::triangulate(&pr);
-        pr.st.triangles = tris;
+        // gespeicherte Dreiecksvermaschung (<Name>_Dreiecke.txt) bevorzugen, sonst neu vermaschen
+        let tri_note = match pr.load_tri_file() {
+            Ok(Some(_)) => " (gespeicherte Dreiecksvermaschung)".to_string(),
+            Ok(None) => String::new(),
+            Err(e) => format!(" – Dreiecksdatei nicht verwendet: {}", e),
+        };
+        if pr.st.triangles.is_empty() {
+            let (tris, _) = tin::triangulate(&pr);
+            pr.st.triangles = tris;
+        }
         let ntris = pr.st.triangles.iter().filter(|t| t.active).count();
-        let msg = format!("Zweites Modell {} geladen: {} Punkte, {} Dreiecke.", stem, pr.st.points.len(), ntris);
+        let msg = format!("Zweites Modell {} geladen: {} Punkte, {} Dreiecke{}.", stem, pr.st.points.len(), ntris, tri_note);
         self.second = Some(Second { pr, label: stem, ntris });
         self.overlap = None;
         self.tins = None;
@@ -828,9 +910,11 @@ impl Compare {
         if self.second.is_none() {
             return;
         }
-        if self.dirty || self.computed_for != Some(a_id) {
-            self.compute(a);
+        let sub = self.sub_steps(params);
+        if self.dirty || self.computed_for != Some(a_id) || self.computed_sub != sub {
+            self.compute(a, sub);
             self.computed_for = Some(a_id);
+            self.computed_sub = sub;
             self.dirty = false;
             self.built_key = (-1.0, -1.0, false, 0);
         }
@@ -843,7 +927,16 @@ impl Compare {
         }
     }
 
-    fn compute(&mut self, a_pr: &Project) {
+    /// Teilung für den Vergleich: 1 (eben) oder die Teilung des Hauptmodells, höchstens `CMP_MAX_SUB`.
+    pub fn sub_steps(&self, p: &Params) -> usize {
+        if self.curved && p.curved() {
+            p.sub_steps().min(CMP_MAX_SUB)
+        } else {
+            1
+        }
+    }
+
+    fn compute(&mut self, a_pr: &Project, sub: usize) {
         self.tins = None;
         self.pieces.clear();
         self.umring.clear();
@@ -852,7 +945,8 @@ impl Compare {
         self.overlap = None;
         let Some(sec) = &self.second else { return };
         let o = a_pr.bbox().map(|b| [b[0], b[1]]).unwrap_or([0.0, 0.0]);
-        let (Some(ta), Some(tb)) = (Tin::new(a_pr, o), Tin::new(&sec.pr, o)) else { return };
+        let build = |pr: &Project| if sub > 1 { Tin::curved(pr, o, sub) } else { Tin::new(pr, o) };
+        let (Some(ta), Some(tb)) = (build(a_pr), build(&sec.pr)) else { return };
         let w = |b: [f64; 4]| [b[0] + o[0], b[1] + o[1], b[2] + o[0], b[3] + o[1]];
         let grow = |b: [f64; 4]| [b[0] - EXTRAP_MAX, b[1] - EXTRAP_MAX, b[2] + EXTRAP_MAX, b[3] + EXTRAP_MAX];
         let inter = intersect(ta.bbox, tb.bbox);
@@ -879,7 +973,7 @@ impl Compare {
                 self.umring = umring(&ta, &tb);
                 info.umring_len = self.umring.iter().map(|(p, q)| (q[0] - p[0]).hypot(q[1] - p[1])).sum();
                 let used = |t: &Tin| {
-                    let mut v: Vec<usize> = t.tris.iter().flatten().copied().collect();
+                    let mut v: Vec<usize> = t.tris.iter().flatten().copied().filter(|&i| i < t.n_orig).collect();
                     v.sort_unstable();
                     v.dedup();
                     v
@@ -1332,6 +1426,15 @@ impl Compare {
             }
         });
         ui.weak("Auftrag: Neu liegt über Bestand.  Abtrag: Neu liegt unter Bestand.");
+        if p.curved() {
+            let n = p.sub_steps().min(CMP_MAX_SUB);
+            ui.checkbox(&mut self.curved, format!("Gewölbte Modellfläche (Dreiecksunterteilung, Teilung {})", n)).on_hover_text(format!(
+                "Beide Modelle wie Höhenlinien und Volumen auf der gewölbten Fläche vergleichen. Die Teilung folgt den Parametern, beim Vergleich höchstens {} (Rechenzeit). Aus: ebene Dreiecke.",
+                CMP_MAX_SUB
+            ));
+        } else {
+            ui.weak("Dreiecksunterteilung 0: Vergleich mit ebenen Dreiecken.");
+        }
         ui.separator();
 
         // ---- Überschneidung und gemeinsamer Umring
@@ -1586,8 +1689,30 @@ mod tests {
         let mut c = Compare::default();
         c.second = Some(Second { pr: b, label: "b".into(), ntris: 0 });
         c.swap = swap;
-        c.compute(a);
+        c.compute(a, 1);
         c
+    }
+
+    #[test]
+    fn curved_comparison_is_exact_for_shifted_copies_and_shares_edges() {
+        // Zwei deckungsgleiche Netze, B um 2 m höher: auch gewölbt (Teilung 3) überall dz = 2
+        let f = |x: f64, y: f64| 100.0 + 0.05 * x + 0.02 * y + 3.0 * ((x - 1000.0) * 0.05).sin();
+        let a = model(1000.0, 1100.0, 2000.0, 2100.0, 11, f);
+        let b = model(1000.0, 1100.0, 2000.0, 2100.0, 11, |x, y| f(x, y) + 2.0);
+        let mut c = Compare::default();
+        c.second = Some(Second { pr: b, label: "b".into(), ntris: 0 });
+        c.compute(&a, 3);
+        let o = c.overlap.as_ref().unwrap();
+        let st = c.stats.clone().unwrap();
+        assert!((o.overlap_area - 10000.0).abs() < 1e-4, "{}", o.overlap_area);
+        assert!((st.fill_vol - 20000.0).abs() < 1e-3, "{}", st.fill_vol);
+        assert!(st.cut_vol.abs() < 1e-3);
+        // gezählt werden nur Projektpunkte (11 × 11), nicht die Unterteilungspunkte
+        assert_eq!(o.pts_b_in_a, 121);
+        // Teilpunkte auf gemeinsamen Kanten werden geteilt: Rand nur außen (4 Seiten · 10 Felder · 3 Teile)
+        let t = Tin::curved(&a, [1000.0, 2000.0], 3).unwrap();
+        assert_eq!(t.border.len(), 4 * 10 * 3);
+        assert_eq!(t.tris.len(), Tin::new(&a, [1000.0, 2000.0]).unwrap().tris.len() * 9);
     }
 
     const E: f64 = 1e-6;
@@ -1662,7 +1787,7 @@ mod tests {
         let mut c = Compare::default();
         c.load(u, &a.st.params.clone()).unwrap();
         let t0 = std::time::Instant::now();
-        c.compute(&a);
+        c.compute(&a, 1);
         let ms = t0.elapsed().as_millis();
         let ov = c.overlap.as_ref().unwrap();
         let st = c.stats.clone().unwrap();

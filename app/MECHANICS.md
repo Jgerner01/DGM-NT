@@ -105,7 +105,12 @@ besondere Behandlung von Bruchkanten und Rand. Umsetzung:
   `bound · tanh(Wölbung / bound)` mit `bound = 0.5·|Δz| + 0.05·Länge·min(|g_i|,|g_j|)`.
 - Dreiecksinneres: rationale Mischung der drei Kantenwölbungen, Gewicht `(b_i·b_j)² / Σ` → im Inneren
   nur konvexe Mischung, kein Übersteuern. Harte Bruchkanten bleiben gerade (Knick im Modell).
-- Unterteilung 0 = eben (lineare Interpolation), 1..15 = Teilung der Seiten (Handbuch).
+- Unterteilung 0 = eben (lineare Interpolation), 1..15 = gewölbte Fläche mit Teilung der Seiten (Handbuch).
+- Einheitliche Teilung (`Params::sub_steps`, ab 0.7.1): 0 → 1 (eben), sonst der eingestellte Wert, **mindestens 2**
+  (bei 1 würden nur die Ecken abgetastet: gewölbte Punkthöhen und Profile, aber eckige Höhenlinien). Dieselbe Teilung
+  gilt für Höhenlinien, Höhenfarben/Schummerung (nur bei sehr vielen Dreiecken automatisch verringert, höchstens
+  3 Mio. Eckpunkte), Volumen über Bezugshöhe und – wahlweise – den Modellvergleich.
+- Das zweite Gelände im Profil folgt dem Hauptmodell (gewölbt, wenn dort die Unterteilung ≠ 0 ist).
 
 ## Höhenlinien
 
@@ -130,7 +135,7 @@ besondere Behandlung von Bruchkanten und Rand. Umsetzung:
 ## Volumen
 
 Prismenmethode gegen eine waagrechte Bezugshöhe (Handbuch), getrennt nach über / unter der Bezugshöhe,
-mit Schnitt der Dreiecke an der Bezugsebene; Dreiecke werden dafür wie die Höhenlinien unterteilt (max. 4).
+mit Schnitt der Dreiecke an der Bezugsebene; Dreiecke werden dafür wie die Höhenlinien unterteilt (gleiche Teilung).
 
 ## Analyse – Modellvergleich (neu, nicht im Original; Menü „Analyse“, Modul `compare.rs`)
 
@@ -276,3 +281,30 @@ Ebenenzuordnung (Index in Zeile 25–37): 1 Punktsymbole, 2 Gitter, 3 Punktnumme
   Ausgeben violett). Noch nicht erledigte Phasen sind pastell, erledigte kräftig mit Häkchen, die gewählte trägt einen
   dunklen Rahmen. Knöpfe der Kopfzeile sind pastell, bis sie in der Sitzung einmal benutzt wurden.
 - Aufgabenfeld: jede Gruppe (Kategorie) hat eine eigene Farbe; aktive Werkzeuge/Fenster erscheinen in der Grundfarbe.
+
+### Dreiecksvermaschung als Datei (neu in 0.7.1)
+- `<Projekt>_Dreiecke.txt`: je Zeile `Punktnummer1 Punktnummer2 Punktnummer3 Status` (1 = aktiv, 0 = gelöscht).
+- Geschrieben beim Verlassen der Werkzeuge „Dreieck aus / an“, „Dreiecke tauschen“ und „Dreieck erzeugen“, wenn
+  dabei etwas geändert wurde (zugleich wird der Projektstand gespeichert), außerdem bei jedem Autospeichern und in der
+  Kopie von „Höhe angleichen“. Ohne Vermaschung wird keine Datei geschrieben.
+- Gelesen beim Öffnen eines Projekts: aus den Originaldateien immer, beim Autospeicherstand nur, wenn die Datei
+  mindestens so neu ist wie `.dgmnt.json`. Ebenso beim Laden eines zweiten Modells (Vergleich). Passt eine Punktnummer
+  nicht mehr zum Projekt, wird die Datei nicht verwendet und das Modell wie bisher vermascht (Meldung in der Statuszeile).
+- „Originale neu laden“ und ein ausdrückliches „Vermaschen“ bilden die Dreiecke weiterhin neu (gelöschte bleiben gelöscht).
+
+### Modellvergleich auf der gewölbten Fläche (neu in 0.7.1)
+- Schalter „Gewölbte Modellfläche“ im Fenster „Analyse – Modellvergleich“ (nur bei Unterteilung ≠ 0, Vorgabe aus).
+- Beide Modelle werden wie für die Höhenlinien in Teildreiecke zerlegt (Teilung der Parameter, beim Vergleich höchstens
+  4, weil die Verschneidung mit dem Quadrat der Teilung wächst); Teilpunkte auf gemeinsamen Kanten werden geteilt, so
+  bleibt der Modellrand unverändert. Danach rechnet der Vergleich wie bisher exakt mit Prismen über den Teildreiecken.
+- „Punkte im anderen Modell“ zählt weiterhin nur die Projektpunkte. Aus: ebene Dreiecke wie bisher.
+
+### Gittermodell (3D): Gitterlinien ohne Artefakte (neu in 0.7.1)
+- Gitterlinien werden als dünne Vierecke je Kante gezeichnet (`push_segment`), nicht mehr als geschlossene Linienzüge.
+  Geschlossene Linienzüge erzeugten an fast entarteten Projektionsvierecken (steile Flanken, flacher Blickwinkel)
+  lange Gehrungsspitzen, die als strahlenförmige Linien durch das Bild liefen.
+- Füllung und Gitter liegen in einem gemeinsamen Mesh in Malerreihenfolge, so verdecken vordere Flächen auch die
+  Gitterlinien dahinter.
+- Ausdünnung: Liegen die Gitterlinien auf dem Bildschirm enger als 4 px, wird nur jede k-te Linie gezeichnet
+  (Anzeige „Gitter: jede k. Linie“); Außenkanten des Modells werden immer gezeichnet. Das Modell wirkt dadurch bei
+  kleiner Maschenweite nicht mehr schwarz. Der PDF-Export bleibt unverändert.

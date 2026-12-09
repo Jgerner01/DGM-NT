@@ -12,6 +12,9 @@
 //! ##       Ende einer weichen Bruchkante
 //! ```
 //! Zeilen nur mit Punktnummer (wie in GM2/GM9) werden ebenfalls gelesen.
+//!
+//! Dazu die Dreiecksvermaschung `<Projekt>_Dreiecke.txt`: je Zeile drei Punktnummern und der Status
+//! (`1` = aktiv, `0` = gelöscht), damit getauschte, gelöschte und erzeugte Dreiecke erhalten bleiben.
 //! Hardware: keine. Autor: Johann Gerner
 
 use std::path::{Path, PathBuf};
@@ -22,6 +25,8 @@ use crate::files;
 pub const BREAK_SUFFIX: &str = "_Bruchkanten.txt";
 /// Dateiendung (an den Projektnamen angehängt) der Umringdatei
 pub const RING_SUFFIX: &str = "_Umring.txt";
+/// Dateiendung (an den Projektnamen angehängt) der Dreiecksdatei
+pub const TRI_SUFFIX: &str = "_Dreiecke.txt";
 /// Kommentarzeichen am Zeilenanfang
 const COMMENT: char = ';';
 /// Nachkommastellen der Koordinaten und Höhen
@@ -47,6 +52,55 @@ pub fn break_path(dir: &Path, project: &str) -> PathBuf {
 
 pub fn ring_path(dir: &Path, project: &str) -> PathBuf {
     dir.join(format!("{}{}", project, RING_SUFFIX))
+}
+
+pub fn tri_path(dir: &Path, project: &str) -> PathBuf {
+    dir.join(format!("{}{}", project, TRI_SUFFIX))
+}
+
+/// Ein Dreieck der Datei: drei Punktnummern und Status (aktiv)
+pub type TriRow = ([String; 3], bool);
+
+/// Dreiecke mit Kopfzeilen schreiben.
+pub fn write_tris(path: &Path, header: &[String], tris: &[TriRow]) -> std::io::Result<()> {
+    let mut s = String::with_capacity(tris.len() * 24);
+    for h in header {
+        s.push(COMMENT);
+        s.push(' ');
+        s += h;
+        s.push('\n');
+    }
+    for (v, active) in tris {
+        s += &format!("{} {} {} {}\n", v[0], v[1], v[2], if *active { 1 } else { 0 });
+    }
+    files::write_text(path, &s)
+}
+
+/// Dreiecke einlesen. Fehler: Datei nicht lesbar oder Zeile nicht im Aufbau `N1 N2 N3 Status`.
+pub fn read_tris(path: &Path) -> Result<Vec<TriRow>, String> {
+    let text = files::read_text(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    parse_tris(&text)
+}
+
+pub fn parse_tris(text: &str) -> Result<Vec<TriRow>, String> {
+    let mut out = Vec::new();
+    for (ln, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with(COMMENT) {
+            continue;
+        }
+        let f: Vec<&str> = t.split_whitespace().collect();
+        let active = match f.get(3).copied() {
+            Some("1") | None => true,
+            Some("0") => false,
+            Some(_) => return Err(format!("Zeile {}: Status muss 0 oder 1 sein: „{}“", ln + 1, t)),
+        };
+        if f.len() < 3 || f.len() > 4 {
+            return Err(format!("Zeile {}: erwartet drei Punktnummern und Status: „{}“", ln + 1, t));
+        }
+        out.push(([f[0].to_string(), f[1].to_string(), f[2].to_string()], active));
+    }
+    Ok(out)
 }
 
 /// Linienzüge mit Kopfzeilen (ohne Kommentarzeichen übergeben) schreiben.
@@ -135,6 +189,19 @@ mod tests {
         assert!(g[0].soft);
         assert!(!g[1].soft);
         assert_eq!(g[1].pts[1], LinePoint { name: "13".into(), xyz: None });
+    }
+
+    #[test]
+    fn triangles_round_trip() {
+        let t: Vec<TriRow> = vec![(["1".into(), "2".into(), "3".into()], true), (["3".into(), "2".into(), "4".into()], false)];
+        let dir = std::env::temp_dir().join(format!("dgmnt-tris-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = tri_path(&dir, "Test");
+        write_tris(&p, &["Kopf".to_string()], &t).unwrap();
+        assert_eq!(read_tris(&p).unwrap(), t);
+        assert!(parse_tris("1 2\n").is_err());
+        assert!(parse_tris("1 2 3 7\n").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

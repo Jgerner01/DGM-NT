@@ -82,6 +82,28 @@ pub struct Params {
     pub qs_exag: f64,
 }
 
+/// Größte Dreiecksunterteilung (Teilung je Dreiecksseite)
+pub const MAX_SUBDIVISION: u32 = 15;
+/// Kleinste Teilung einer gewölbten Fläche: bei 1 würden nur die Ecken abgetastet und die Wölbung ginge verloren
+pub const MIN_CURVED_STEPS: usize = 2;
+
+impl Params {
+    /// Gewölbte Modellfläche (Dreiecksunterteilung ≠ 0), sonst ebene Dreiecke.
+    pub fn curved(&self) -> bool {
+        self.subdivision > 0
+    }
+
+    /// Teilung je Dreiecksseite – dieselbe für Höhenlinien, Farbfläche, Volumen und Vergleich:
+    /// 0 = eben (keine Teilung), sonst der eingestellte Wert, mindestens `MIN_CURVED_STEPS`.
+    pub fn sub_steps(&self) -> usize {
+        if self.curved() {
+            (self.subdivision.min(MAX_SUBDIVISION) as usize).max(MIN_CURVED_STEPS)
+        } else {
+            1
+        }
+    }
+}
+
 /// Standardfarbe der Bruchkanten: Grün
 pub const DEFAULT_BREAK_RGB: [u8; 3] = [0, 150, 0];
 /// Standardabstand der Querprofile (m)
@@ -411,6 +433,47 @@ impl Project {
         linefiles::write(&linefiles::ring_path(&self.dir, &self.st.name), &h, &rings)
     }
 
+    /// Dreiecksvermaschung als Textdatei schreiben (nur wenn vermascht ist).
+    pub fn write_tri_file(&self) -> std::io::Result<()> {
+        if self.st.triangles.is_empty() {
+            return Ok(());
+        }
+        let nm = |i: usize| self.st.points[i].name.clone();
+        let rows: Vec<linefiles::TriRow> = self.st.triangles.iter().map(|t| ([nm(t.v[0]), nm(t.v[1]), nm(t.v[2])], t.active)).collect();
+        let head = vec![
+            format!("DGM-NT Dreiecke – Projekt {}", self.st.name),
+            "Punktnummer1 Punktnummer2 Punktnummer3 Status (1 = aktiv, 0 = gelöscht)".to_string(),
+        ];
+        linefiles::write_tris(&linefiles::tri_path(&self.dir, &self.st.name), &head, &rows)
+    }
+
+    /// Dreiecksvermaschung aus der Textdatei übernehmen. `Ok(None)`: keine Datei; `Ok(Some(n))`: n Dreiecke
+    /// übernommen; `Err`: Datei passt nicht zu den Punkten (die bisherigen Dreiecke bleiben).
+    pub fn load_tri_file(&mut self) -> Result<Option<usize>, String> {
+        let path = linefiles::tri_path(&self.dir, &self.st.name);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let rows = linefiles::read_tris(&path)?;
+        let mut tris = Vec::with_capacity(rows.len());
+        for (names, active) in &rows {
+            let mut v = [0usize; 3];
+            for (k, n) in names.iter().enumerate() {
+                v[k] = *self.index.get(n).ok_or_else(|| format!("{}: Punkt {} gibt es im Projekt nicht.", path.display(), n))?;
+            }
+            if v[0] == v[1] || v[1] == v[2] || v[0] == v[2] {
+                return Err(format!("{}: Dreieck {} {} {} hat einen Punkt doppelt.", path.display(), names[0], names[1], names[2]));
+            }
+            tris.push(Tri { v, active: *active });
+        }
+        if tris.is_empty() {
+            return Ok(None);
+        }
+        let n = tris.len();
+        self.st.triangles = tris;
+        Ok(Some(n))
+    }
+
     /// Freie Punktnummer: die gewünschte, sonst die nächste freie Zahl nach der größten Nummer.
     pub fn unique_name(&self, want: &str) -> String {
         if !want.is_empty() && !self.index.contains_key(want) {
@@ -540,6 +603,7 @@ impl Project {
         files::write_gm1_points(&gm1, copy.st.points.iter(), copy.st.params.scale_xy, copy.st.params.scale_h).map_err(err)?;
         copy.write_original_files().map_err(err)?;
         copy.write_line_files().map_err(err)?;
+        copy.write_tri_file().map_err(err)?;
         // Projektstand zuletzt: er ist dann neuer als die GM1 und wird beim Öffnen bevorzugt
         let json = serde_json::to_string(&copy.st).map_err(|e| format!("Kopie {}: {}", name, e))?;
         let auto = copy.autosave_path();
@@ -552,6 +616,9 @@ impl Project {
         }
         out.push(linefiles::break_path(dir, name));
         out.push(linefiles::ring_path(dir, name));
+        if !copy.st.triangles.is_empty() {
+            out.push(linefiles::tri_path(dir, name));
+        }
         out.push(auto);
         Ok(out)
     }
@@ -661,6 +728,21 @@ mod tests {
     }
 
     #[test]
+    fn subdivision_steps_are_consistent() {
+        let mut p = Params::default();
+        p.subdivision = 0;
+        assert!(!p.curved());
+        assert_eq!(p.sub_steps(), 1);
+        p.subdivision = 1;
+        assert!(p.curved());
+        assert_eq!(p.sub_steps(), MIN_CURVED_STEPS);
+        p.subdivision = 10;
+        assert_eq!(p.sub_steps(), 10);
+        p.subdivision = 99;
+        assert_eq!(p.sub_steps(), MAX_SUBDIVISION as usize);
+    }
+
+    #[test]
     fn line_files_round_trip_by_name() {
         let dir = std::env::temp_dir().join(format!("dgmnt-model-lines-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -703,6 +785,38 @@ mod tests {
         // die neue Lage bekommt eine freie Nummer, weil die Nummer schon vergeben ist
         assert_ne!(pr.st.points[n].name, p0.name);
         assert_eq!(pr.st.breaklines.last().unwrap().pts, vec![0, n]);
+    }
+
+    #[test]
+    fn triangle_file_restores_edited_triangles() {
+        let dir = std::env::temp_dir().join(format!("dgmnt-model-tris-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = || {
+            let mut p = Project::demo();
+            p.st.points.truncate(60);
+            p.rebuild_index();
+            p
+        };
+        let mut pr = plain();
+        pr.dir = dir.clone();
+        let (mut t, _) = crate::tin::triangulate(&pr);
+        assert!(t.len() > 2);
+        t[0].active = false;
+        t[1].v = [t[1].v[1], t[1].v[0], t[1].v[2]];
+        pr.st.triangles = t.clone();
+        pr.write_tri_file().unwrap();
+        let mut other = plain();
+        other.dir = dir.clone();
+        assert_eq!(other.load_tri_file().unwrap(), Some(t.len()));
+        assert!(!other.st.triangles[0].active);
+        assert_eq!(other.st.triangles[1].v, t[1].v);
+        // passt nicht mehr zu den Punkten: Fehler, bisherige Dreiecke bleiben
+        other.st.points[t[0].v[0]].name = "neu".into();
+        other.rebuild_index();
+        other.st.triangles.clear();
+        assert!(other.load_tri_file().is_err());
+        assert!(other.st.triangles.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -66,13 +66,13 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
         ],
         1 => vec![
             ("group.model.mesh", vec![AutoRun, MeshBuild, UseBreaklines]),
+            ("group.model.contour", vec![ContourParams, ContourLabels, LabelManual]),
             ("group.model.break", vec![BkHard, BkSoft, BkToggle, BkDelete, BkShow, BkList, BkImport]),
             ("group.model.points", vec![PtTable, PtEdit, PtToggle, PtAddLine, PtAddFree, PNrPos, HeightAdjust]),
             ("group.model.tri", vec![TriToggle, TriFlip, TriCreate]),
             ("group.model.ring", vec![RingCreate, RingDelete, RingHull, RingImport]),
             ("group.model.water", vec![WaterCreate, WaterTable]),
             ("group.model.plan", vec![PlanCreate, PlanDelete, PlanClear, PlanFromBreaks]),
-            ("group.model.contour", vec![ContourParams, ContourLabels, LabelManual]),
         ],
         2 => vec![
             ("group.ana.query", vec![HeightPick, Slope]),

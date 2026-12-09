@@ -75,6 +75,41 @@ const PAGE_MARGIN: f32 = 22.0;
 /// Grenzen des Zooms
 const ZOOM_MIN: f32 = 0.05;
 const ZOOM_MAX: f32 = 200.0;
+/// Breite der Gitterlinien (Bildschirmpunkte)
+const WIRE_W: f32 = 0.7;
+/// Farbe der Gitterlinien
+const WIRE_COLOR: Color32 = Color32::from_rgba_premultiplied(21, 28, 35, 170);
+/// Kleinster Abstand der Gitterlinien auf dem Bildschirm; enger liegende Linien werden ausgedünnt
+const WIRE_MIN_PX: f64 = 4.0;
+/// Kürzere Strecken (Bildschirmpunkte) werden nicht gezeichnet
+const WIRE_MIN_LEN: f32 = 0.05;
+
+/// Gitterlinie als schmales Rechteck in das Netz eintragen. Einzelne Strecken statt eines geschlossenen
+/// Linienzugs: an spitzen Ecken (Felder, die in der Ansicht fast zu einer Linie werden) entstehen sonst
+/// Gehrungen, die weit aus dem Bild schießen.
+fn push_segment(mesh: &mut Mesh, a: Pos2, b: Pos2, w: f32, col: Color32) {
+    let d = b - a;
+    let len = d.length();
+    if !(len > WIRE_MIN_LEN) {
+        return;
+    }
+    let n = Vec2::new(-d.y, d.x) * (w * 0.5 / len);
+    let i = mesh.vertices.len() as u32;
+    for p in [a + n, b + n, b - n, a - n] {
+        mesh.colored_vertex(p, col);
+    }
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+}
+
+/// Jede wievielte Gitterlinie gezeichnet wird, damit sie mindestens `WIRE_MIN_PX` auseinanderliegen.
+fn wire_every(cell_px: f64) -> usize {
+    if cell_px >= WIRE_MIN_PX || !(cell_px > 0.0) {
+        1
+    } else {
+        (WIRE_MIN_PX / cell_px).ceil() as usize
+    }
+}
 
 /// Lage des Blatts im Fenster: Blattrechteck, Zeichenfläche und Bildschirmpunkte je mm.
 pub struct FrameGeom {
@@ -151,40 +186,46 @@ impl View3d {
         }
         let scale = base * self.zoom as f64;
         let c = rect.center() + Vec2::new((self.pan.0 * scale) as f32, (self.pan.1 * scale) as f32);
-        let wire = Stroke::new(0.7, Color32::from_rgba_unmultiplied(30, 40, 50, 170));
+        // Gitter ausdünnen, wenn die Felder auf dem Bildschirm sehr klein werden; der Modellrand bleibt
+        let every = wire_every(g.step * scale);
+        let cell_ok = |i: usize, j: usize| i + 1 < g.nx && j + 1 < g.ny && [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].iter().all(|&(a, b)| g.z[b * g.nx + a].is_some());
+        // Flächen und Gitter in einem Netz in Malerreihenfolge: jedes Feld nach den weiter hinten liegenden,
+        // seine Gitterlinien gleich nach seiner Fläche
         let mut mesh = Mesh::default();
-        let mut lines: Vec<Shape> = Vec::new();
         for q in self.quads(zr) {
-            let sp: Vec<Pos2> = q.p.iter().map(|&(u, v)| Pos2::new(c.x + (u * scale) as f32, c.y + (v * scale) as f32)).collect();
-            let col = Color32::from_rgb(q.rgb[0], q.rgb[1], q.rgb[2]);
+            let sp: [Pos2; 4] = q.p.map(|(u, v)| Pos2::new(c.x + (u * scale) as f32, c.y + (v * scale) as f32));
             let idx = mesh.vertices.len() as u32;
-            for p in &sp {
-                mesh.colored_vertex(*p, col);
+            for p in sp {
+                mesh.colored_vertex(p, Color32::from_rgb(q.rgb[0], q.rgb[1], q.rgb[2]));
             }
             mesh.add_triangle(idx, idx + 1, idx + 2);
             mesh.add_triangle(idx, idx + 2, idx + 3);
-            let wired = self.wire && !q.water;
-            if wired && !self.shaded {
-                lines.push(Shape::closed_line(sp, wire));
-            } else if wired {
-                // keep the painter order: flush the mesh before the wire of this quad
-                let m = std::mem::take(&mut mesh);
-                lines.push(Shape::mesh(m));
-                lines.push(Shape::closed_line(sp, wire));
+            let Some((i, j)) = q.cell.filter(|_| self.wire && !q.water) else { continue };
+            // Kanten: 0 unten (Zeile j), 1 rechts (Spalte i+1), 2 oben (Zeile j+1), 3 links (Spalte i)
+            let on_line = [j % every == 0, (i + 1) % every == 0, (j + 1) % every == 0, i % every == 0];
+            let outer = [j == 0 || !cell_ok(i, j - 1), !cell_ok(i + 1, j), !cell_ok(i, j + 1), i == 0 || !cell_ok(i - 1, j)];
+            for e in 0..4 {
+                if on_line[e] || outer[e] {
+                    push_segment(&mut mesh, sp[e], sp[(e + 1) % 4], WIRE_W, WIRE_COLOR);
+                }
             }
         }
-        if !mesh.vertices.is_empty() {
-            lines.push(Shape::mesh(mesh));
-        }
         let painter = painter.with_clip_rect(rect);
-        painter.extend(lines);
+        if !mesh.vertices.is_empty() {
+            painter.add(Shape::mesh(mesh));
+        }
         if let Some(sheet) = &self.frame {
             Self::draw_frame(&painter, rect, sheet, 1000.0 * frame_geom(rect, sheet).pxmm as f64 / scale);
         }
         painter.text(
             rect.left_top() + egui::vec2(8.0, 6.0),
             egui::Align2::LEFT_TOP,
-            format!("Maschenweite {:.2} m · Überhöhung {:.1}× · ziehen = drehen, rechte Maustaste = verschieben, Mausrad = Zoom", g.step, self.exaggeration),
+            format!(
+                "Maschenweite {:.2} m{} · Überhöhung {:.1}× · ziehen = drehen, rechte Maustaste = verschieben, Mausrad = Zoom",
+                g.step,
+                if self.wire && every > 1 { format!(" (Gitter: jede {}. Linie)", every) } else { String::new() },
+                self.exaggeration
+            ),
             egui::FontId::proportional(12.0),
             Color32::from_gray(60),
         );
@@ -274,6 +315,8 @@ pub struct ProjQuad {
     pub rgb: [u8; 3],
     /// Feld gehört zu einer Wasserfläche (ohne Gitterlinien)
     pub water: bool,
+    /// Rasterfeld (Spalte, Zeile) des Geländes; `None` bei Wasserfeldern
+    pub cell: Option<(usize, usize)>,
 }
 
 impl View3d {
@@ -349,7 +392,7 @@ impl View3d {
                 let dep = proj((xs[0] + xs[1]) * 0.5, (ys[0] + ys[1]) * 0.5, zs.iter().sum::<f64>() * 0.25).2;
                 let shade = shade_of(-((zs[1] - zs[0]) + (zs[2] - zs[3])) * 0.5 * ex / g.step, -((zs[3] - zs[0]) + (zs[2] - zs[1])) * 0.5 * ex / g.step);
                 let base = if self.shaded { height_color((zs.iter().sum::<f64>() * 0.25 - zr.0) / (zr.1 - zr.0).max(1e-9)) } else { Color32::WHITE };
-                items.push((dep, ProjQuad { p, rgb: lit(base, shade), water: false }));
+                items.push((dep, ProjQuad { p, rgb: lit(base, shade), water: false, cell: Some((i, j)) }));
             }
         }
         // Wasserflächen: kleine Felder auf der Ausgleichungsebene, mit den Geländefeldern nach Tiefe sortiert
@@ -375,12 +418,39 @@ impl View3d {
                         (q.0, q.1)
                     });
                     let dep = proj(x0 + cs * 0.5, y0 + cs * 0.5, ws.plane.z_at(x0 + cs * 0.5, y0 + cs * 0.5)).2;
-                    items.push((dep, ProjQuad { p, rgb, water: true }));
+                    items.push((dep, ProjQuad { p, rgb, water: true, cell: None }));
                 }
             }
         }
         items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
         let out: Vec<ProjQuad> = items.into_iter().map(|(_, q)| q).collect();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_is_thinned_below_the_minimum_spacing() {
+        assert_eq!(wire_every(10.0), 1);
+        assert_eq!(wire_every(WIRE_MIN_PX), 1);
+        assert_eq!(wire_every(1.0), 4);
+        assert_eq!(wire_every(0.3), 14);
+        assert_eq!(wire_every(0.0), 1);
+    }
+
+    #[test]
+    fn segments_stay_within_their_end_points() {
+        // auch für fast gleiche Punkte entsteht nie etwas außerhalb der Strecke (± halbe Linienbreite)
+        let mut m = Mesh::default();
+        push_segment(&mut m, Pos2::new(10.0, 10.0), Pos2::new(10.0001, 10.0), WIRE_W, WIRE_COLOR);
+        assert!(m.vertices.is_empty());
+        push_segment(&mut m, Pos2::new(10.0, 10.0), Pos2::new(10.1, 10.0), WIRE_W, WIRE_COLOR);
+        assert_eq!(m.vertices.len(), 4);
+        for v in &m.vertices {
+            assert!((v.pos.x - 10.05).abs() <= 0.06 && (v.pos.y - 10.0).abs() <= WIRE_W * 0.5 + 1e-4, "{:?}", v.pos);
+        }
     }
 }

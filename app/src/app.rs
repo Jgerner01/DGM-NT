@@ -361,6 +361,8 @@ struct Model {
 struct Loaded {
     project: Project,
     from_auto: bool,
+    /// Meldung zur gespeicherten Dreiecksvermaschung
+    tri_note: Option<String>,
     mode: LoadMode,
     meshed: Option<MeshReport>,
     model: Option<Model>,
@@ -385,11 +387,11 @@ struct Job {
 }
 
 fn build_model(pr: &Project, mode: FillMode, shade: bool) -> Model {
-    let s = Surface::new(pr, pr.st.params.subdivision > 0);
+    let s = Surface::new(pr, pr.st.params.curved());
     let mut c = contours::compute(&s, &pr.st.params);
     let ext = pr.bbox().map(|b| (b[2] - b[0]).max(b[3] - b[1])).unwrap_or(100.0);
     contours::place_labels(&mut c, ext, (ext * 0.012).max(0.5));
-    let fill = FillCache::build(&s, mode, shade, (pr.st.params.subdivision as usize).clamp(1, 4), (s.zmin, s.zmax));
+    let fill = FillCache::build(&s, mode, shade, pr.st.params.sub_steps(), (s.zmin, s.zmax));
     Model { surface: s, contours: c, fill }
 }
 
@@ -434,6 +436,24 @@ fn load_project(dir: &Path, name: &str, mode: LoadMode, prog: &Progress) -> Resu
         }
     }
     Project::load_original_progress(dir.to_path_buf(), name, &mut |f, st| prog.set(f, st)).map(|p| (p, false))
+}
+
+/// Gespeicherte Dreiecksvermaschung (`<Projekt>_Dreiecke.txt`) übernehmen, wenn sie mindestens so neu ist
+/// wie der Autospeicherstand (bzw. immer, wenn aus den Originaldateien geladen wurde). Rückgabe: Meldung.
+fn apply_tri_file(pr: &mut Project, from_auto: bool) -> Option<String> {
+    let tri = crate::linefiles::tri_path(&pr.dir, &pr.st.name);
+    let tri_time = tri.metadata().ok().and_then(|m| m.modified().ok())?;
+    if from_auto {
+        let auto_time = pr.autosave_path().metadata().ok().and_then(|m| m.modified().ok());
+        if auto_time.is_some_and(|a| tri_time < a) {
+            return None;
+        }
+    }
+    match pr.load_tri_file() {
+        Ok(Some(n)) => Some(format!("Gespeicherte Dreiecksvermaschung übernommen ({} Dreiecke).", n)),
+        Ok(None) => None,
+        Err(e) => Some(format!("Dreiecksdatei nicht verwendet: {}", e)),
+    }
 }
 
 // ------------------------------------------------------------------ app
@@ -489,7 +509,7 @@ pub struct DgmApp {
     /// Vergrößerung der Profilvorschau (Bildschirmpunkte je mm Papier)
     profile_zoom: f32,
     /// Oberfläche des zweiten Modells (Modellvergleich) für das zweite Gelände im Profil, mit Schlüssel
-    profile_second: Option<((String, usize, usize), Surface)>,
+    profile_second: Option<((String, usize, usize, bool), Surface)>,
     /// Querprofile als je eine Datei ausgeben (sonst mehrere je Blatt)
     profile_series_single: bool,
     profile: Vec<ProfilePoint>,
@@ -527,6 +547,8 @@ pub struct DgmApp {
     auto_export: Option<(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)>,
     /// laufende Hintergrundarbeit (Einlesen, Vermaschen, Umwandeln) mit Fortschrittsbalken
     job: Option<Job>,
+    /// Dreiecke wurden mit den Werkzeugen getauscht, gelöscht oder erzeugt (beim Verlassen speichern)
+    tri_edited: bool,
     /// Automatische Vermaschung/Höhenlinien sind abgeschaltet (zu viele Punkte), nur manuell möglich
     auto_off: bool,
     /// Hinweis- oder Warnfenster nach dem Einlesen
@@ -619,6 +641,7 @@ impl DgmApp {
             auto_export: None,
             job: None,
             auto_off: false,
+            tri_edited: false,
             notice: None,
             win_first: None,
             dxfz: DxfZState { replace_zero: true, ..Default::default() },
@@ -671,6 +694,15 @@ impl DgmApp {
 
     pub fn set_show_3d(&mut self, on: bool) {
         self.show_3d = on;
+        // Testhaken für Bildschirmfotos: DGMNT_TEST_3D=<Azimut°>,<Höhenwinkel°>,<Maschenweite m>
+        if let Ok(v) = std::env::var("DGMNT_TEST_3D") {
+            let f: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+            if let [az, el, mw] = f[..] {
+                self.v3d.azimuth = az.to_radians();
+                self.v3d.elevation = el.to_radians();
+                self.v3d.mesh_width = mw as f64;
+            }
+        }
     }
 
     // -------------------------------------------------------------- project handling
@@ -723,6 +755,7 @@ impl DgmApp {
         let title = format!("Projekt {} einlesen", name);
         self.spawn_job(&title, move |prog| {
             let (mut pr, from_auto) = load_project(&dir, &name, mode, prog)?;
+            let tri_note = if mode == LoadMode::Open { apply_tri_file(&mut pr, from_auto) } else { None };
             let n = pr.st.points.len();
             let compute = n <= AUTO_CALC_LIMIT_POINTS && n <= pr.st.params.max_calc_points as usize;
             let mut meshed = None;
@@ -737,12 +770,12 @@ impl DgmApp {
             } else {
                 None
             };
-            Ok(JobDone::Loaded(Box::new(Loaded { project: pr, from_auto, mode, meshed, model })))
+            Ok(JobDone::Loaded(Box::new(Loaded { project: pr, from_auto, tri_note, mode, meshed, model })))
         });
     }
 
     fn finish_load(&mut self, l: Loaded) {
-        let Loaded { project, from_auto, mode, meshed, model } = l;
+        let Loaded { project, from_auto, tri_note, mode, meshed, model } = l;
         let n = project.st.points.len();
         let max = project.st.params.max_calc_points as usize;
         let (name, dir) = (project.st.name.clone(), project.dir.clone());
@@ -764,11 +797,15 @@ impl DgmApp {
         if let Some(rep) = &meshed {
             status += &format!(" {}", mesh_message(rep));
         }
+        if let Some(t) = &tri_note {
+            status += &format!(" {}", t);
+        }
         if mode == LoadMode::Open {
             self.undo.clear();
             self.redo.clear();
             self.dirty = false;
             self.tool = Tool::View;
+            self.tri_edited = false;
             self.need_fit = true;
             self.settings.last_project = name;
             self.settings.data_dir = dir.display().to_string();
@@ -1161,9 +1198,11 @@ impl DgmApp {
             self.profile_second = None;
             return;
         };
-        let key = (sec.label.clone(), sec.pr.st.points.len(), sec.pr.st.triangles.len());
+        // zweites Gelände wie das Hauptmodell: gewölbt, wenn dort die Dreiecksunterteilung eingeschaltet ist
+        let curved = self.project.as_ref().map_or(false, |p| p.st.params.curved());
+        let key = (sec.label.clone(), sec.pr.st.points.len(), sec.pr.st.triangles.len(), curved);
         if self.profile_second.as_ref().map_or(true, |(k, _)| *k != key) {
-            self.profile_second = Some((key, Surface::new(&sec.pr, false)));
+            self.profile_second = Some((key, Surface::new(&sec.pr, curved)));
         }
     }
 
@@ -2198,14 +2237,14 @@ impl DgmApp {
             std::fs::rename(&tmp, &path).is_ok()
         };
         // Bruchkanten und Umring zusätzlich als eigene Textdateien
-        let lines_ok = ok && pr.write_line_files().is_ok();
+        let lines_ok = ok && pr.write_line_files().is_ok() && pr.write_tri_file().is_ok();
         self.last_save = Instant::now();
         if ok {
             self.dirty = false;
             self.last_save_text = if lines_ok {
                 format!("gespeichert {}", clock())
             } else {
-                format!("gespeichert {} – Bruchkanten-/Umringdatei nicht schreibbar!", clock())
+                format!("gespeichert {} – Bruchkanten-, Umring- oder Dreiecksdatei nicht schreibbar!", clock())
             };
         } else {
             self.last_save_text = "Autospeichern fehlgeschlagen!".into();
@@ -2601,7 +2640,7 @@ impl DgmApp {
 
     fn rebuild_fill(&mut self) {
         if let (Some(s), Some(pr)) = (&self.surface, &self.project) {
-            self.fill = FillCache::build(s, self.settings.layers.fill_mode(), self.settings.layers.shade, (pr.st.params.subdivision as usize).clamp(1, 4), (s.zmin, s.zmax));
+            self.fill = FillCache::build(s, self.settings.layers.fill_mode(), self.settings.layers.shade, pr.st.params.sub_steps(), (s.zmin, s.zmax));
         }
     }
 
@@ -2738,6 +2777,7 @@ impl DgmApp {
                     let pr = self.project.as_mut().unwrap();
                     pr.st.triangles[t].active = !pr.st.triangles[t].active;
                     let on = pr.st.triangles[t].active;
+                    self.tri_edited = true;
                     self.recompute();
                     self.status = format!("Dreieck {} {}.", t + 1, if on { "aktiviert" } else { "gelöscht" });
                 }
@@ -2753,6 +2793,7 @@ impl DgmApp {
                         let v = [self.pick[0], self.pick[1], self.pick[2]];
                         let pr = self.project.as_mut().unwrap();
                         pr.st.triangles.push(crate::model::Tri { v, active: true });
+                        self.tri_edited = true;
                         self.pick.clear();
                         self.recompute();
                         self.status = "Dreieck erzeugt.".into();
@@ -2987,8 +3028,29 @@ impl DgmApp {
         let pr = self.project.as_mut().unwrap();
         pr.st.triangles[t1].v = [p, q, shared[0]];
         pr.st.triangles[t2].v = [q, p, shared[1]];
+        self.tri_edited = true;
         self.recompute();
         self.status = "Dreiecke getauscht.".into();
+    }
+
+    /// Nach dem Tauschen, Löschen oder Erzeugen von Dreiecken: Vermaschung als Datei und den
+    /// Projektstand sofort speichern.
+    fn save_triangles(&mut self) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        let Some(pr) = &self.project else { return };
+        if pr.st.name == "Beispiel" && pr.dir == std::env::temp_dir() {
+            return;
+        }
+        let res = pr.write_tri_file();
+        let path = crate::linefiles::tri_path(&pr.dir, &pr.st.name);
+        self.dirty = true;
+        self.autosave();
+        self.status = match res {
+            Ok(()) => format!("Dreiecksvermaschung gespeichert ({}).", path.display()),
+            Err(e) => format!("Dreiecksvermaschung konnte nicht gespeichert werden: {}", e),
+        };
     }
 
     fn new_point_name(&self) -> String {
@@ -3001,7 +3063,12 @@ impl DgmApp {
     }
 
     fn set_tool(&mut self, t: Tool) {
+        let tri_tool = |t: Tool| matches!(t, Tool::TriToggle | Tool::TriFlip | Tool::TriCreate);
+        let leave_tri = tri_tool(self.tool) && self.tool != t;
         self.tool = t;
+        if leave_tri && std::mem::take(&mut self.tri_edited) {
+            self.save_triangles();
+        }
         self.win_first = None;
         self.pick.clear();
         self.pick_world.clear();
@@ -3644,7 +3711,11 @@ impl DgmApp {
                 changed_fill |= ui.radio_value(&mut l.fill, 0, "keine").changed();
             });
             changed_fill |= ui.checkbox(&mut l.shade, "Schummerung (Licht von NW)").changed();
-            ui.checkbox(&mut l.contours, "Höhenlinien");
+            let mut contour_params = false;
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut l.contours, "Höhenlinien");
+                contour_params = ui.small_button("Parameter …").on_hover_text("Abstand, Glättung und weitere Parameter der Höhenlinien").clicked();
+            });
             ui.checkbox(&mut l.labels, "Höhenlinien-Beschriftung");
             let mut table = false;
             ui.horizontal(|ui| {
@@ -3670,6 +3741,11 @@ impl DgmApp {
             }
             if table && self.project.is_some() {
                 self.open_point_table();
+            }
+            if contour_params && self.project.is_some() {
+                self.shell.phase = 1;
+                let ctx = ui.ctx().clone();
+                self.cmd_run(&ctx, cmd::Cmd::ContourParams);
             }
             ui.separator();
             ui.strong("Werkzeug");
@@ -4336,7 +4412,9 @@ impl DgmApp {
                     ui.add(egui::DragValue::new(&mut p.min_angle_gon).speed(0.1).range(0.0..=60.0));
                     ui.end_row();
                     ui.label("Dreiecksunterteilung (0..15)");
-                    ui.add(egui::DragValue::new(&mut p.subdivision).range(0..=15));
+                    ui.add(egui::DragValue::new(&mut p.subdivision).range(0..=crate::model::MAX_SUBDIVISION)).on_hover_text(
+                        "0 = ebene Dreiecke. Ab 1 gewölbte Modellfläche; jede Dreiecksseite wird so oft geteilt (mindestens 2),                          gleich für Höhenlinien, Höhenfarben, Volumen und – wahlweise – den Modellvergleich.",
+                    );
                     ui.end_row();
                     ui.label("Glättung Höhenlinien (0..10)");
                     ui.horizontal(|ui| {
@@ -4612,7 +4690,7 @@ impl DgmApp {
                 });
                 if ui.button("Rechnen (Prismenmethode)").clicked() {
                     if let (Some(s), Some(pr)) = (&self.surface, &self.project) {
-                        self.volume_res = Some(analysis::volume(s, self.volume_ref, (pr.st.params.subdivision as usize).clamp(1, 4)));
+                        self.volume_res = Some(analysis::volume(s, self.volume_ref, pr.st.params.sub_steps()));
                     }
                 }
                 if let Some(r) = &self.volume_res {

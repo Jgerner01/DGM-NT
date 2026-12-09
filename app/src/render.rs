@@ -121,7 +121,7 @@ impl FillCache {
         if mode == FillMode::None || s.tris.is_empty() {
             return None;
         }
-        let mut n = sub.clamp(1, 6);
+        let mut n = sub.clamp(1, crate::model::MAX_SUBDIVISION as usize);
         while n > 1 && s.tris.len() * (n + 1) * (n + 2) / 2 > MAX_FILL_VERTICES {
             n -= 1;
         }

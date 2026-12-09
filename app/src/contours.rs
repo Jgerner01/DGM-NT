@@ -46,7 +46,7 @@ fn key(p: [f64; 2]) -> Key {
 
 pub fn compute(s: &Surface, p: &Params) -> Contours {
     let dz = if p.contour_interval > 0.0 { p.contour_interval } else { 1.0 };
-    let n = p.subdivision.max(1) as usize;
+    let n = p.sub_steps();
     let mut first = (s.zmin / dz).ceil() as i64;
     let mut last = (s.zmax / dz).floor() as i64;
     if last - first > 3000 {
