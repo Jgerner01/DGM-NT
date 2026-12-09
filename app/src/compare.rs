@@ -30,6 +30,18 @@ const EPS_AREA: f64 = 1e-9;
 /// Größte Teilung je Dreiecksseite beim Vergleich auf der gewölbten Fläche (die Verschneidung beider
 /// Netze wächst mit der Teilung im Quadrat und läuft im Vordergrund)
 pub const CMP_MAX_SUB: usize = 4;
+/// Bereich des Höhenschiebers für das zweite Modell (± m); im Zahlenfeld sind auch größere Werte möglich
+pub const SHIFT_SLIDER_M: f64 = 2.0;
+/// Schrittweite des Höhenschiebers (m)
+const SHIFT_STEP_M: f64 = 0.001;
+/// Nachkommastellen der Höhenverschiebung
+const SHIFT_DECIMALS: usize = 3;
+/// Schrittweiten der Knöpfe neben dem Höhenschieber (m)
+const SHIFT_BUTTONS: [f64; 4] = [-0.10, -0.01, 0.01, 0.10];
+/// kleinere Änderungen der Verschiebung werden nicht angewendet (m)
+const SHIFT_EPS_M: f64 = 1e-9;
+/// Breite des Höhenschiebers (Bildschirmpunkte)
+const SHIFT_SLIDER_W: f32 = 240.0;
 
 type P2 = [f64; 2];
 type Poly = Vec<P2>;
@@ -518,6 +530,8 @@ pub struct Second {
     pub pr: Project,
     pub label: String,
     pub ntris: usize,
+    /// Höhenverschiebung, die auf die Punkte von `pr` angewendet ist (m); die Dateien bleiben unverändert
+    pub dz: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -657,6 +671,14 @@ pub struct Compare {
     computed_sub: usize,
     /// auf der gewölbten Modellfläche vergleichen (Dreiecksunterteilung des Hauptmodells)
     pub curved: bool,
+    /// zweites Modell in der Höhe verschieben (Schieber im Vergleichsfenster)
+    pub shift_on: bool,
+    /// gewünschte Höhenverschiebung des zweiten Modells (m)
+    pub shift: f64,
+    /// Schieber wird gerade gezogen: erst beim Loslassen neu rechnen
+    shift_dragging: bool,
+    /// „Verschobenes Modell speichern“ gedrückt (die App fragt nach dem Dateinamen)
+    pub want_save_shift: bool,
     dirty: bool,
     built_key: (f64, f64, bool, u32),
 }
@@ -688,6 +710,10 @@ impl Default for Compare {
             stats: None,
             vis: None,
             computed_for: None,
+            shift_on: false,
+            shift: 0.0,
+            shift_dragging: false,
+            want_save_shift: false,
             computed_sub: 1,
             curved: false,
             dirty: true,
@@ -892,7 +918,7 @@ impl Compare {
         }
         let ntris = pr.st.triangles.iter().filter(|t| t.active).count();
         let msg = format!("Zweites Modell {} geladen: {} Punkte, {} Dreiecke{}.", stem, pr.st.points.len(), ntris, tri_note);
-        self.second = Some(Second { pr, label: stem, ntris });
+        self.second = Some(Second { pr, label: stem, ntris, dz: 0.0 });
         self.overlap = None;
         self.tins = None;
         self.pieces.clear();
@@ -910,6 +936,9 @@ impl Compare {
         if self.second.is_none() {
             return;
         }
+        if !self.shift_dragging {
+            self.apply_shift();
+        }
         let sub = self.sub_steps(params);
         if self.dirty || self.computed_for != Some(a_id) || self.computed_sub != sub {
             self.compute(a, sub);
@@ -924,6 +953,19 @@ impl Compare {
                 self.build_visuals(params.index_every);
                 self.built_key = key;
             }
+        }
+    }
+
+    /// Gewünschte Höhenverschiebung auf die Punkte des zweiten Modells anwenden (nur die Änderung
+    /// gegenüber der bereits angewendeten); danach wird neu verglichen.
+    fn apply_shift(&mut self) {
+        let want = if self.shift_on { self.shift } else { 0.0 };
+        let Some(sec) = &mut self.second else { return };
+        let d = want - sec.dz;
+        if d.abs() > SHIFT_EPS_M {
+            crate::model::shift_heights(&mut sec.pr.st, d);
+            sec.dz = want;
+            self.dirty = true;
         }
     }
 
@@ -1435,6 +1477,7 @@ impl Compare {
         } else {
             ui.weak("Dreiecksunterteilung 0: Vergleich mit ebenen Dreiecken.");
         }
+        self.shift_ui(ui);
         ui.separator();
 
         // ---- Überschneidung und gemeinsamer Umring
@@ -1491,6 +1534,57 @@ impl Compare {
                 self.want_dxf = true;
             }
         });
+    }
+
+    /// Höhenschieber für das zweite Modell: einschalten, dZ einstellen, ausgleichen, speichern.
+    fn shift_ui(&mut self, ui: &mut Ui) {
+        let label = self.second.as_ref().map(|s| s.label.clone()).unwrap_or_default();
+        ui.checkbox(&mut self.shift_on, format!("Zweites Modell „{}“ in der Höhe verschieben", label))
+            .on_hover_text("Verschiebt nur das hinzugeladene Modell im Speicher; seine Dateien bleiben unverändert. Ausschalten stellt die ursprünglichen Höhen wieder her.");
+        if !self.shift_on {
+            self.shift_dragging = false;
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = SHIFT_SLIDER_W;
+            let r = ui.add(
+                egui::Slider::new(&mut self.shift, -SHIFT_SLIDER_M..=SHIFT_SLIDER_M)
+                    .clamping(egui::SliderClamping::Never)
+                    .step_by(SHIFT_STEP_M)
+                    .fixed_decimals(SHIFT_DECIMALS)
+                    .suffix(" m")
+                    .text("dZ"),
+            );
+            self.shift_dragging = r.dragged();
+        });
+        ui.horizontal(|ui| {
+            for s in SHIFT_BUTTONS {
+                if ui.small_button(format!("{:+.2}", s).replace('.', ",")).clicked() {
+                    self.shift = ((self.shift + s) / SHIFT_STEP_M).round() * SHIFT_STEP_M;
+                }
+            }
+            if ui.small_button("0").clicked() {
+                self.shift = 0.0;
+            }
+            if let Some(m) = self.mean_second_minus_main().filter(|_| !self.dirty) {
+                // die mittlere Differenz enthält die schon angewendete Verschiebung
+                let target = ((self.shift - m) / SHIFT_STEP_M).round() * SHIFT_STEP_M;
+                if ui
+                    .small_button(format!("Ausgleichen: {} m", fmt_num(target, SHIFT_DECIMALS)))
+                    .on_hover_text(format!("dZ so wählen, dass die mittlere Höhendifferenz im gemeinsamen Umring null wird (jetzt {} m).", fmt_num(m, SHIFT_DECIMALS)))
+                    .clicked()
+                {
+                    self.shift = target;
+                }
+            }
+        });
+        if ui
+            .button("Verschobenes Modell speichern…")
+            .on_hover_text("Das zweite Modell mit der eingestellten Verschiebung als eigenständige Kopie aller Projektdateien speichern (GM1, GM0, GM2, GM9, GMG, Linien- und Dreiecksdatei, Projektstand).")
+            .clicked()
+        {
+            self.want_save_shift = true;
+        }
     }
 
     fn overview_ui(&mut self, ui: &mut Ui) {
@@ -1687,7 +1781,7 @@ mod tests {
 
     fn run(a: &Project, b: Project, swap: bool) -> Compare {
         let mut c = Compare::default();
-        c.second = Some(Second { pr: b, label: "b".into(), ntris: 0 });
+        c.second = Some(Second { pr: b, label: "b".into(), ntris: 0, dz: 0.0 });
         c.swap = swap;
         c.compute(a, 1);
         c
@@ -1700,7 +1794,7 @@ mod tests {
         let a = model(1000.0, 1100.0, 2000.0, 2100.0, 11, f);
         let b = model(1000.0, 1100.0, 2000.0, 2100.0, 11, |x, y| f(x, y) + 2.0);
         let mut c = Compare::default();
-        c.second = Some(Second { pr: b, label: "b".into(), ntris: 0 });
+        c.second = Some(Second { pr: b, label: "b".into(), ntris: 0, dz: 0.0 });
         c.compute(&a, 3);
         let o = c.overlap.as_ref().unwrap();
         let st = c.stats.clone().unwrap();
@@ -1734,6 +1828,38 @@ mod tests {
         // getauscht: aus Auftrag wird Abtrag
         let s2 = run(&a, b(), true).stats.unwrap();
         assert!((s2.cut_vol - 10000.0).abs() < E && s2.fill_vol.abs() < E);
+    }
+
+    #[test]
+    fn height_shift_of_the_second_model_is_applied_and_undone() {
+        // B liegt 2 m über A; mit dZ = −2 m sind die Modelle gleich, ausgeschaltet wieder 2 m höher
+        let f = |x: f64, y: f64| 100.0 + 0.05 * x + 0.02 * y;
+        let a = model(1000.0, 1100.0, 2000.0, 2100.0, 11, f);
+        let b = model(1000.0, 1100.0, 2000.0, 2100.0, 11, |x, y| f(x, y) + 2.0);
+        let z0 = b.st.points[0].z;
+        let p = a.st.params.clone();
+        let mut c = Compare::default();
+        c.second = Some(Second { pr: b, label: "b".into(), ntris: 0, dz: 0.0 });
+        c.dirty = true;
+        c.update(Some(&a), 1, &p);
+        assert!((c.mean_second_minus_main().unwrap() - 2.0).abs() < E);
+        c.shift_on = true;
+        c.shift = -2.0;
+        c.update(Some(&a), 1, &p);
+        assert!(c.mean_second_minus_main().unwrap().abs() < E);
+        assert!(c.stats.as_ref().unwrap().fill_vol.abs() < E);
+        // während des Ziehens wird nicht neu gerechnet
+        c.shift_dragging = true;
+        c.shift = -1.0;
+        c.update(Some(&a), 1, &p);
+        assert!(c.mean_second_minus_main().unwrap().abs() < E);
+        c.shift_dragging = false;
+        c.shift_on = false;
+        c.update(Some(&a), 1, &p);
+        assert!((c.mean_second_minus_main().unwrap() - 2.0).abs() < E);
+        let sec = c.second.as_ref().unwrap();
+        assert_eq!(sec.dz, 0.0);
+        assert!((sec.pr.st.points[0].z - z0).abs() < E);
     }
 
     #[test]

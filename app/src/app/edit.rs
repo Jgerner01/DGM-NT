@@ -144,7 +144,7 @@ fn check_token(s: &str, what: &str, allow_empty: bool) -> Result<(), String> {
 }
 
 /// Vorschlag für den Namen der Kopie: `<Name>_dH+0,250`
-fn copy_name(src: &str, dz: f64) -> String {
+pub(super) fn copy_name(src: &str, dz: f64) -> String {
     format!("{}_dH{}", src, format!("{:+.d$}", dz, d = DECIMALS).replace('.', ","))
 }
 

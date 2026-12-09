@@ -510,7 +510,8 @@ pub struct DgmApp {
     /// Vergrößerung der Profilvorschau (Bildschirmpunkte je mm Papier)
     profile_zoom: f32,
     /// Oberfläche des zweiten Modells (Modellvergleich) für das zweite Gelände im Profil, mit Schlüssel
-    profile_second: Option<((String, usize, usize, bool), Surface)>,
+    /// Oberfläche des zweiten Modells für Profile; Schlüssel: Bezeichnung, Punkte, Dreiecke, gewölbt, Höhenverschiebung (Bits)
+    profile_second: Option<((String, usize, usize, bool, u64), Surface)>,
     /// Querprofile als je eine Datei ausgeben (sonst mehrere je Blatt)
     profile_series_single: bool,
     profile: Vec<ProfilePoint>,
@@ -892,6 +893,11 @@ impl DgmApp {
                 if tab == Some("diff") {
                     self.cmp.show_iso = false;
                 }
+                // Testhaken für Bildschirmfotos: DGMNT_TEST_SHIFT=<dZ in m> schaltet den Höhenschieber ein
+                if let Some(dz) = std::env::var("DGMNT_TEST_SHIFT").ok().and_then(|v| v.parse::<f64>().ok()) {
+                    self.cmp.shift_on = true;
+                    self.cmp.shift = dz;
+                }
             }
             Err(e) => self.status = format!("Zweites Modell: {}", e),
         }
@@ -921,6 +927,34 @@ impl DgmApp {
             }
             Err(e) => self.status = format!("Zweites Modell: {}", e),
         }
+    }
+
+    /// Vergleich: das in der Höhe verschobene zweite Modell als eigenständige Kopie aller Projektdateien speichern.
+    fn save_shifted_second(&mut self) {
+        let Some(sec) = &self.cmp.second else { return };
+        let suggestion = edit::copy_name(&sec.pr.st.name, sec.dz);
+        let mut dlg = rfd::FileDialog::new()
+            .add_filter("Punktdatei", &["gm1"])
+            .set_title("Verschobenes Modell speichern")
+            .set_file_name(format!("{}.gm1", suggestion));
+        if sec.pr.dir.is_dir() {
+            dlg = dlg.set_directory(&sec.pr.dir);
+        }
+        let Some(path) = dlg.save_file() else { return };
+        let dir = path.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        // die Punkte des zweiten Modells tragen die Verschiebung schon: Kopie mit dZ = 0 schreiben
+        self.status = match sec.pr.write_height_copy(&dir, &name, 0.0) {
+            Ok(files) => format!(
+                "Zweites Modell „{}“ mit dZ = {} m als „{}“ gespeichert ({} Dateien, {}).",
+                sec.label,
+                format!("{:+.3}", sec.dz).replace('.', ","),
+                name,
+                files.len(),
+                dir.display()
+            ),
+            Err(e) => format!("Verschobenes Modell nicht gespeichert: {}", e),
+        };
     }
 
     // -------------------------------------------------------------- Ausgabe: GM1, PDF, DXF
@@ -1204,7 +1238,7 @@ impl DgmApp {
         };
         // zweites Gelände wie das Hauptmodell: gewölbt, wenn dort die Dreiecksunterteilung eingeschaltet ist
         let curved = self.project.as_ref().map_or(false, |p| p.st.params.curved());
-        let key = (sec.label.clone(), sec.pr.st.points.len(), sec.pr.st.triangles.len(), curved);
+        let key = (sec.label.clone(), sec.pr.st.points.len(), sec.pr.st.triangles.len(), curved, sec.dz.to_bits());
         if self.profile_second.as_ref().map_or(true, |(k, _)| *k != key) {
             self.profile_second = Some((key, Surface::new(&sec.pr, curved)));
         }
@@ -5149,6 +5183,9 @@ impl eframe::App for DgmApp {
         }
         if std::mem::take(&mut self.cmp.want_gm1) {
             self.save_diff_gm1();
+        }
+        if std::mem::take(&mut self.cmp.want_save_shift) {
+            self.save_shifted_second();
         }
         if std::mem::take(&mut self.cmp.want_pdf) {
             self.print.open = true;

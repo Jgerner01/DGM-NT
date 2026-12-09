@@ -325,3 +325,15 @@ Ebenenzuordnung (Index in Zeile 25–37): 1 Punktsymbole, 2 Gitter, 3 Punktnumme
   Vergleich = Versionsbezeichnung mit Zeitpunkt.
 - **Bemerkung …:** Bezeichnung und Bemerkung nachträglich ändern (der Ordnername bleibt). **Löschen** entfernt den
   Versionsordner nach Rückfrage, aber nur einen Ordner mit `Version.json` direkt im Versionsordner des Projekts.
+
+### Modellvergleich: Höhenschieber für das zweite Modell (neu in 0.7.3)
+- Schalter „Zweites Modell … in der Höhe verschieben“ im Fenster „Analyse – Modellvergleich“. Schieber ±2 m in
+  1-mm-Schritten; im Zahlenfeld sind auch größere Werte möglich; Knöpfe −0,10 / −0,01 / +0,01 / +0,10 / 0.
+- Die Verschiebung wirkt nur auf die Punkte des zweiten Modells im Speicher (`Second::dz` = angewendete
+  Verschiebung, bei Änderung wird nur der Unterschied addiert); die Dateien bleiben unverändert. Ausschalten stellt
+  die ursprünglichen Höhen wieder her. Während der Schieber gezogen wird, wird nicht gerechnet, erst beim Loslassen.
+- „Ausgleichen“: schlägt dZ so vor, dass die mittlere Höhendifferenz im gemeinsamen Umring null wird
+  (dZ_neu = dZ − mittlere Differenz zweites − Hauptmodell).
+- „Verschobenes Modell speichern…“: Dateiname wählen (Vorschlag `<Name>_dH+0,250.gm1` im Ordner des zweiten Modells);
+  geschrieben wird wie bei „Höhe angleichen“ eine eigenständige Kopie aller Projektdateien.
+- Profile mit zweitem Gelände rechnen die Oberfläche bei geänderter Verschiebung neu.

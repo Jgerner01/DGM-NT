@@ -17,7 +17,8 @@ dazu stufenloser Vektor-Zoom, Autospeichern und ein Modellvergleich.
   Kopie aller Projektdateien in `<Projekt>_Versionen/`), wiederherstellen, als zweites Modell vergleichen oder löschen.
 - **Analyse – Modellvergleich:** zweites Modell einlesen, gemeinsamer Umring, Auftrags- und Abtragsvolumen aus
   Dreiecksprismen (mit Auflockerungsfaktoren, Standard 1,1 und 1,5), Höhenunterschied als Farbschema und Isolinien,
-  Differenzmodell als GM1 speichern.
+  Differenzmodell als GM1 speichern; das zweite Modell lässt sich mit einem Schieber in der Höhe verschieben und
+  verschoben als eigenständige Kopie speichern.
 - **Ausgabe:** vektorbasierte PDF-Druckausgabe auf A4 (hoch oder quer, Rahmen, Legende, Maßstab, Nordpfeil) und
   DXF-Export der Bildschirmdarstellung; Schriften, Kreise und Farben stehen in der Parameterdatei (GM0, Zeilen 38–55).
 
