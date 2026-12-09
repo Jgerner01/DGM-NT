@@ -21,18 +21,18 @@ const KEY_VERTICAL_UNITS: u16 = 4099;
 const KEY_LINEAR_UNITS: u16 = 3076;
 
 #[derive(Clone, Copy)]
-struct GeoTransform {
-    xx: f64,
-    xy: f64,
-    x0: f64,
-    yx: f64,
-    yy: f64,
-    y0: f64,
-    unit_to_meters: f64,
+pub(crate) struct GeoTransform {
+    pub(crate) xx: f64,
+    pub(crate) xy: f64,
+    pub(crate) x0: f64,
+    pub(crate) yx: f64,
+    pub(crate) yy: f64,
+    pub(crate) y0: f64,
+    pub(crate) unit_to_meters: f64,
 }
 
 impl GeoTransform {
-    fn from_decoder<R: io::Read + io::Seek>(decoder: &mut Decoder<R>) -> Result<Self, String> {
+    pub(crate) fn from_decoder<R: io::Read + io::Seek>(decoder: &mut Decoder<R>) -> Result<Self, String> {
         let unit_to_meters = unit_factor(decoder, KEY_LINEAR_UNITS)?;
 
         if let Some(keys) = geo_keys(decoder) {
@@ -112,11 +112,11 @@ fn unit_factor<R: io::Read + io::Seek>(decoder: &mut Decoder<R>, key: u16) -> Re
         .map(|f| f.unwrap_or(1.0))
 }
 
-fn geo_keys<R: io::Read + io::Seek>(decoder: &mut Decoder<R>) -> Option<Vec<u16>> {
+pub(crate) fn geo_keys<R: io::Read + io::Seek>(decoder: &mut Decoder<R>) -> Option<Vec<u16>> {
     decoder.get_tag_u16_vec(Tag::GeoKeyDirectoryTag).ok()
 }
 
-fn geo_key_value(keys: &[u16], wanted: u16) -> Option<u16> {
+pub(crate) fn geo_key_value(keys: &[u16], wanted: u16) -> Option<u16> {
     let count = *keys.get(3)? as usize;
     for entry in keys.get(4..)?.chunks_exact(4).take(count) {
         if entry[0] == wanted && entry[1] == 0 && entry[2] == 1 {

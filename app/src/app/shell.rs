@@ -60,7 +60,7 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
     match phase {
         0 => vec![
             ("group.data.project", vec![ProjectOpen, PointsOpen, SaveNow, Versions, LegacyWrite]),
-            ("group.data.import", vec![GeotiffToGm1, XyzToGm1, DxfAddZ, PointsRead, OriginalReload, BkImport, RingImport]),
+            ("group.data.import", vec![GeotiffToGm1, XyzToGm1, CmpBackground, DxfLayer, DxfAddZ, PointsRead, OriginalReload, BkImport, RingImport]),
             ("group.data.check", vec![PointsDups, PointCodes, WindowPick, WindowSave]),
             ("group.model.params", vec![Params, Settings]),
         ],
@@ -83,6 +83,7 @@ fn groups(phase: usize) -> Vec<(&'static str, Vec<Cmd>)> {
             ("group.cmp.model", vec![CmpLoad, CmpRemove, XyzToGm1, Versions, HeightAdjust]),
             ("group.cmp.result", vec![CmpOverlap, CmpVolume, CmpDiff]),
             ("group.cmp.save", vec![CmpSave]),
+            ("group.cmp.background", vec![CmpBackground, DxfLayer]),
         ],
         _ => vec![
             ("group.out.plan", vec![PrintPdf]),
@@ -411,6 +412,11 @@ impl DgmApp {
                 });
             });
         });
+        // eigenes Bedienfeld für das Hintergrundbild rechts neben den Zoom-Werkzeugen
+        if self.bg_panel_shown() {
+            let zoom_w = ctx.memory(|m| m.area_rect(egui::Id::unique("ansicht"))).map_or(0.0, |a| a.width());
+            egui::Area::new(egui::Id::unique("hintergrund")).order(egui::Order::Middle).fixed_pos(r.left_top() + Vec2::new(10.0 + zoom_w + 8.0, 10.0)).show(ctx, |ui| self.bg_tools(ui));
+        }
     }
 
     /// Befehlspalette: Suche über alle Befehle, Pfeiltasten und Eingabe.

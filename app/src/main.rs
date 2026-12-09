@@ -23,6 +23,8 @@ mod update;
 mod version;
 mod versions;
 mod xyz;
+mod ortho;
+mod dxf_layer;
 
 use std::path::PathBuf;
 

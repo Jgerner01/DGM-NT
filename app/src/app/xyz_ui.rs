@@ -62,7 +62,7 @@ pub struct XyzDone {
 }
 
 /// Rechteck aus zwei beliebigen Ecken [x0, y0, x1, y1] ordnen; `None`, wenn es keine Fläche hat.
-fn ordered(w: [f64; 4]) -> Option<[f64; 4]> {
+pub(super) fn ordered(w: [f64; 4]) -> Option<[f64; 4]> {
     let r = [w[0].min(w[2]), w[1].min(w[3]), w[0].max(w[2]), w[1].max(w[3])];
     (r[2] > r[0] && r[3] > r[1]).then_some(r)
 }
@@ -72,8 +72,52 @@ fn coord_value(v: &mut f64) -> egui::DragValue<'_> {
     egui::DragValue::new(v).speed(COORD_DRAG_SPEED).fixed_decimals(COORD_DECIMALS)
 }
 
-fn fmt_rect(r: [f64; 4]) -> String {
+pub(super) fn fmt_rect(r: [f64; 4]) -> String {
     format!("R {:.1} … {:.1}   H {:.1} … {:.1}   ({:.0} × {:.0} m)", r[0], r[2], r[1], r[3], r[2] - r[0], r[3] - r[1])
+}
+
+/// Auswahl des Ausschnitts (gemeinsam für „XYZ → GM1“ und das Hintergrundbild): ganze Datei,
+/// Bereich des geladenen Projekts mit Rand, Koordinatenfenster der Parameter oder eigene Koordinaten.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn area_ui(ui: &mut Ui, id: &str, all_label: &str, area: &mut Area, margin: &mut f64, win: &mut [f64; 4], project_rect: Option<[f64; 4]>, params_rect: Option<[f64; 4]>, err: Option<&str>) {
+    ui.vertical(|ui| {
+        ui.radio_value(area, Area::All, all_label);
+        ui.add_enabled_ui(project_rect.is_some(), |ui| {
+            ui.horizontal(|ui| {
+                ui.radio_value(area, Area::Project, "Bereich des geladenen Projekts, Rand");
+                ui.add(egui::DragValue::new(margin).range(0.0..=f64::MAX).speed(0.5).suffix(" m"));
+            });
+        });
+        if let (Area::Project, Some(r)) = (*area, project_rect) {
+            ui.weak(fmt_rect(r));
+        }
+        ui.add_enabled_ui(params_rect.is_some(), |ui| {
+            ui.radio_value(area, Area::ParamsWindow, "Koordinatenfenster der Parameter");
+        });
+        if let (Area::ParamsWindow, Some(r)) = (*area, params_rect) {
+            ui.weak(fmt_rect(r));
+        }
+        ui.radio_value(area, Area::Manual, "eigene Koordinaten");
+        if *area == Area::Manual {
+            egui::Grid::new(id).num_columns(3).show(ui, |ui| {
+                ui.label("");
+                ui.label("Rechtswert");
+                ui.label("Hochwert");
+                ui.end_row();
+                ui.label("von");
+                ui.add(coord_value(&mut win[0]));
+                ui.add(coord_value(&mut win[1]));
+                ui.end_row();
+                ui.label("bis");
+                ui.add(coord_value(&mut win[2]));
+                ui.add(coord_value(&mut win[3]));
+                ui.end_row();
+            });
+        }
+        if let Some(e) = err {
+            ui.colored_label(WARN_COLOR, e);
+        }
+    });
 }
 
 /// Vorschlag für den Namen der GM1-Datei: neben der ersten XYZ-Datei, bei Ausschnitt mit Zusatz.
@@ -87,17 +131,22 @@ fn default_output(inputs: &[PathBuf], area: Area) -> PathBuf {
 
 impl DgmApp {
     /// Bereich des geladenen Projekts mit Rand
-    fn xyz_project_rect(&self, margin: f64) -> Option<[f64; 4]> {
+    pub(super) fn xyz_project_rect(&self, margin: f64) -> Option<[f64; 4]> {
         self.project.as_ref().and_then(|p| p.bbox()).map(|b| [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin])
     }
 
     /// Rechteck des gewählten Ausschnitts; `Err` mit Begründung, wenn es keins gibt.
     fn xyz_window(&self, f: &XyzForm) -> Result<Option<[f64; 4]>, String> {
-        match f.area {
+        self.area_rect(f.area, f.margin, f.win)
+    }
+
+    /// Rechteck eines Ausschnitts; `Err` mit Begründung, wenn es keins gibt.
+    pub(super) fn area_rect(&self, area: Area, margin: f64, win: [f64; 4]) -> Result<Option<[f64; 4]>, String> {
+        match area {
             Area::All => Ok(None),
-            Area::Project => self.xyz_project_rect(f.margin).map(Some).ok_or_else(|| "Kein Projekt geladen.".to_string()),
+            Area::Project => self.xyz_project_rect(margin).map(Some).ok_or_else(|| "Kein Projekt geladen.".to_string()),
             Area::ParamsWindow => ordered(self.params_edit.win).map(Some).ok_or_else(|| "Das Koordinatenfenster der Parameter ist nicht gesetzt.".to_string()),
-            Area::Manual => ordered(f.win).map(Some).ok_or_else(|| "Die eigenen Koordinaten ergeben kein Rechteck.".to_string()),
+            Area::Manual => ordered(win).map(Some).ok_or_else(|| "Die eigenen Koordinaten ergeben kein Rechteck.".to_string()),
         }
     }
 
@@ -182,44 +231,7 @@ impl DgmApp {
                 }
 
                 ui.label("Ausschnitt");
-                ui.vertical(|ui| {
-                    ui.radio_value(&mut f.area, Area::All, "ganze Datei");
-                    ui.add_enabled_ui(project_rect.is_some(), |ui| {
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut f.area, Area::Project, "Bereich des geladenen Projekts, Rand");
-                            ui.add(egui::DragValue::new(&mut f.margin).range(0.0..=f64::MAX).speed(0.5).suffix(" m"));
-                        });
-                    });
-                    if let (Area::Project, Some(r)) = (f.area, project_rect) {
-                        ui.weak(fmt_rect(r));
-                    }
-                    ui.add_enabled_ui(params_rect.is_some(), |ui| {
-                        ui.radio_value(&mut f.area, Area::ParamsWindow, "Koordinatenfenster der Parameter");
-                    });
-                    if let (Area::ParamsWindow, Some(r)) = (f.area, params_rect) {
-                        ui.weak(fmt_rect(r));
-                    }
-                    ui.radio_value(&mut f.area, Area::Manual, "eigene Koordinaten");
-                    if f.area == Area::Manual {
-                        egui::Grid::new("xyz_win").num_columns(3).show(ui, |ui| {
-                            ui.label("");
-                            ui.label("Rechtswert");
-                            ui.label("Hochwert");
-                            ui.end_row();
-                            ui.label("von");
-                            ui.add(coord_value(&mut f.win[0]));
-                            ui.add(coord_value(&mut f.win[1]));
-                            ui.end_row();
-                            ui.label("bis");
-                            ui.add(coord_value(&mut f.win[2]));
-                            ui.add(coord_value(&mut f.win[3]));
-                            ui.end_row();
-                        });
-                    }
-                    if let Err(e) = &window {
-                        ui.colored_label(WARN_COLOR, e);
-                    }
-                });
+                area_ui(ui, "xyz_win", "ganze Datei", &mut f.area, &mut f.margin, &mut f.win, project_rect, params_rect, window.as_ref().err().map(|e| e.as_str()));
                 ui.end_row();
 
                 ui.label("GM1-Datei");

@@ -8,6 +8,12 @@ dazu stufenloser Vektor-Zoom, Autospeichern und ein Modellvergleich.
 - **Dateien:** liest und schreibt die Projektdateien des Originals (GM0/GM1/GM2/GM9/GMG); Autospeichern alle 60 s
   (`<Projekt>.dgmnt.json`), Rückgängig/Wiederholen; ein- und mehrteilige GeoTIFF-Höhenraster lassen sich als GM1 exportieren; XYZ-Höhendateien werden mit
   automatischer Nummerierung als GM1 geschrieben, wahlweise nur ein Ausschnitt, und gleich als Projekt oder zweites Modell eingelesen.
+- **Hintergrundbild:** geokodierte TIFF-Dateien (z. B. Orthophotos DOP20) ganz oder als Ausschnitt unter das Modell
+  legen – beim Vergleichen und wahlweise überall; Transparenz von Bild und Modell per Schieberegler neben den
+  Zoom-Werkzeugen; den Ausschnitt als neues GeoTIFF speichern.
+- **DXF-Zeichnung:** eine DXF-Datei (z. B. ALKIS-Auszug) als eigene Ebene über das Modell legen; ihre Layer sind
+  als Unterlayer einzeln schaltbar; Ausschnitt nach dem Koordinatenfenster der Parameter (oder Projektbereich,
+  eigene Koordinaten) und Speichern als DXF.
 - **Modell:** Vermaschung mit Bruchkanten, Umring und Inringen, glatte Modellfläche ohne Überschwingen, Höhenlinien
   mit Zähllinien und Beschriftung, Höhenfarben mit Schummerung, 3D-Ansicht, bemaßte Längs- und Querprofile (PDF auf A4/A3/Rolle, überhöhtes DXF), Volumen über Bezugshöhe.
 - **Bearbeiten:** editierbare Punkttabelle (bis 10 000 Punkte), Punkt in der Karte wählen und ändern, Höhe eines

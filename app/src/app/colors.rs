@@ -81,6 +81,7 @@ pub fn group(key: &str) -> Color32 {
         "group.cmp.model" => BLUE,
         "group.cmp.result" => ORANGE,
         "group.cmp.save" => GREEN,
+        "group.cmp.background" => TEAL,
         "group.out.plan" => VIOLET,
         "group.out.cad" => CYAN,
         "group.out.image" => ROSE,

@@ -84,7 +84,7 @@ pub struct HeightForm {
 
 #[derive(Default)]
 pub struct EditState {
-    /// Testhaken für Bildschirmfotos: DGMNT_TEST_EDIT=tabelle|punkt|hoehe|versionen|xyz:<Datei> öffnet das Fenster nach dem Laden
+    /// Testhaken für Bildschirmfotos: DGMNT_TEST_EDIT=tabelle|punkt|hoehe|versionen|xyz:<Datei>|bg:<TIFF>|dxfl:<DXF> öffnet das Fenster nach dem Laden
     test_hook: Option<String>,
     pub table_open: bool,
     filter: String,
@@ -814,6 +814,8 @@ impl DgmApp {
                 Some("hoehe") => self.open_height_adjust(),
                 Some("versionen") => self.open_versions(),
                 Some(h) if h.starts_with("xyz:") => self.open_xyz_with(vec![PathBuf::from(&h[4..])]),
+                Some(h) if h.starts_with("bg:") => self.test_background(PathBuf::from(&h[3..])),
+                Some(h) if h.starts_with("dxfl:") => self.open_dxf_layer_with(PathBuf::from(&h[5..]), true),
                 _ => {}
             }
         }

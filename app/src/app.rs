@@ -11,6 +11,8 @@ mod colors;
 mod edit;
 mod versions_ui;
 mod xyz_ui;
+mod bg_ui;
+mod dxf_ui;
 mod icons;
 mod shell;
 mod texts;
@@ -46,13 +48,22 @@ pub struct Settings {
     pub autosave_secs: u64,
     pub auto_compute: bool,
     pub layers: Layers,
+    /// Transparenz des Hintergrundbildes (%)
+    pub bg_image_transp: f32,
+    /// Transparenz der Modelldaten über dem Hintergrundbild (%)
+    pub bg_model_transp: f32,
+    /// Hintergrundbild auch außerhalb des Vergleichens zeigen
+    pub bg_always: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { data_dir: String::new(), last_project: String::new(), autosave_secs: 60, auto_compute: true, layers: Layers::default() }
+        Settings { data_dir: String::new(), last_project: String::new(), autosave_secs: 60, auto_compute: true, layers: Layers::default(), bg_image_transp: 0.0, bg_model_transp: DEFAULT_MODEL_TRANSP, bg_always: false }
     }
 }
+
+/// Vorgabe der Modelltransparenz über dem Hintergrundbild (%)
+const DEFAULT_MODEL_TRANSP: f32 = 40.0;
 
 fn settings_path() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from))?;
@@ -381,6 +392,10 @@ enum JobDone {
     Meshed(Box<Meshed>),
     Converted { result: Result<usize, String>, inputs: usize, output: PathBuf },
     Xyz(Box<xyz_ui::XyzDone>),
+    Background(Box<bg_ui::BgDone>),
+    DxfRead(Box<dxf_ui::DxfRead>),
+    /// nur eine Meldung für die Statuszeile
+    Message(String),
 }
 
 struct Job {
@@ -541,6 +556,12 @@ pub struct DgmApp {
     vs: versions_ui::VersionsState,
     /// Fenster „XYZ-Höhendaten → GM1“
     xyz: Option<xyz_ui::XyzForm>,
+    /// Hintergrundbild (geokodiertes TIFF) und sein Fenster
+    bg: bg_ui::BgState,
+    /// DXF-Zeichnung als eigene Ebene mit Unterlayern
+    dxl: dxf_ui::DxfLayerState,
+    /// größte Texturseite der Grafikkarte
+    max_texture_side: usize,
     confirm: Option<Confirm>,
     blink: Option<(usize, Instant)>,
     // screenshot mode
@@ -638,6 +659,9 @@ impl DgmApp {
             ed: Default::default(),
             vs: Default::default(),
             xyz: None,
+            bg: Default::default(),
+            dxl: dxf_ui::DxfLayerState { save_visible_only: true, ..Default::default() },
+            max_texture_side: crate::ortho::PREVIEW_MAX_SIDE,
             confirm: None,
             blink: None,
             screenshot,
@@ -2434,6 +2458,9 @@ impl DgmApp {
             Ok(JobDone::Loaded(l)) => self.finish_load(*l),
             Ok(JobDone::Meshed(m)) => self.finish_mesh(*m),
             Ok(JobDone::Xyz(d)) => self.finish_xyz(*d),
+            Ok(JobDone::Background(d)) => self.finish_bg(*d),
+            Ok(JobDone::DxfRead(d)) => self.finish_dxf_read(*d),
+            Ok(JobDone::Message(m)) => self.status = m,
             Ok(JobDone::Converted { result, inputs, output }) => {
                 self.status = match result {
                     Ok(count) => {
@@ -3783,6 +3810,7 @@ impl DgmApp {
             if changed_fill {
                 self.rebuild_fill();
             }
+            self.dxf_layer_panel(ui);
             if table && self.project.is_some() {
                 self.open_point_table();
             }
@@ -3944,8 +3972,14 @@ impl DgmApp {
             }
         }
 
-        // ---- drawing
-        self.draw_map(&painter, rect);
+        // ---- drawing: Hintergrundbild, darüber das Modell mit der eingestellten Transparenz
+        let ctx = ui.ctx().clone();
+        self.max_texture_side = ctx.input(|i| i.max_texture_side);
+        self.draw_background(&ctx, &painter, rect);
+        let mut model_painter = painter.clone();
+        model_painter.multiply_opacity(self.model_opacity());
+        self.draw_map(&model_painter, rect);
+        self.draw_dxf_layer(&painter, rect);
 
         // tool overlays
         if let Some(a) = self.drag_rect {
@@ -5178,6 +5212,8 @@ impl eframe::App for DgmApp {
         self.edit_windows(&ctx);
         self.versions_window(&ctx);
         self.xyz_window_ui(&ctx);
+        self.bg_window_ui(&ctx);
+        self.dxf_layer_window(&ctx);
         self.notice_window(&ctx);
         self.dxfz_window(&ctx);
         self.job_window(&ctx);

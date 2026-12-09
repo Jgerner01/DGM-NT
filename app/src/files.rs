@@ -417,6 +417,29 @@ impl DxfWriter {
         self.color(aci, rgb);
         self.s += &format!("10\n{:.3}\n20\n{:.3}\n30\n0.0\n40\n{:.4}\n", c[0], c[1], r);
     }
+    /// Bogen gegen den Uhrzeigersinn von `a0` bis `a1` (Grad)
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc_c(&mut self, layer: &str, aci: i32, rgb: [u8; 3], c: [f64; 2], r: f64, a0: f64, a1: f64) {
+        self.s += &format!("0
+ARC
+8
+{}
+", layer);
+        self.color(aci, rgb);
+        self.s += &format!("10
+{:.3}
+20
+{:.3}
+30
+0.0
+40
+{:.4}
+50
+{:.4}
+51
+{:.4}
+", c[0], c[1], r, a0, a1);
+    }
     /// Text mit Ausrichtung: ax 0 links / 0.5 Mitte / 1 rechts, ay 0 Grundlinie / 0.5 Mitte / 1 oben.
     #[allow(clippy::too_many_arguments)]
     pub fn text_c(&mut self, layer: &str, aci: i32, rgb: [u8; 3], p: [f64; 2], h: f64, rot_deg: f64, ax: f64, ay: f64, t: &str) {

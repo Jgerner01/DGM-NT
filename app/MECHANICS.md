@@ -353,3 +353,49 @@ Ebenenzuordnung (Index in Zeile 25–37): 1 Punktsymbole, 2 Gitter, 3 Punktnumme
 - „Verschobenes Modell speichern…“: Dateiname wählen (Vorschlag `<Name>_dH+0,250.gm1` im Ordner des zweiten Modells);
   geschrieben wird wie bei „Höhe angleichen“ eine eigenständige Kopie aller Projektdateien.
 - Profile mit zweitem Gelände rechnen die Oberfläche bei geänderter Verschiebung neu.
+
+### Hintergrundbild aus geokodierten TIFF-Dateien (neu in 0.7.5, Module `ortho.rs`, `app/bg_ui.rs`)
+- Befehl „Hintergrundbild (GeoTIFF)“ unter Vergleichen → Hintergrund (auch Daten → Einlesen und Strg+K). Eine oder
+  mehrere Dateien wählen (z. B. DOP20-Kacheln, 5000 × 5000 RGB, 0,20 m). Lage aus den GeoTIFF-Kennungen
+  (ModelPixelScale/Tiepoint oder Transformationsmatrix, „Pixel ist Punkt“ berücksichtigt), sonst aus der Weltdatei
+  (.tfw/.tifw/.wld: Mitte des linken oberen Bildpunkts). Nur nordorientierte Bilder; Grau, Grau+Alpha, RGB, RGBA mit
+  8 oder 16 Bit (16 Bit auf 8 Bit verkürzt); getrennte Farbebenen werden abgelehnt.
+- Ausschnitt wie bei „XYZ → GM1“ (gemeinsame Auswahl `xyz_ui::area_ui`): ganzes Bild, Projektbereich mit Rand
+  (Vorgabe 10 m), Koordinatenfenster der Parameter oder eigene Koordinaten. Der Ausschnitt wird nach außen auf das
+  Bildpunktraster der ersten Datei gerundet (Kantenkoordinaten auf Mikrometer gerundet). Gelesen werden nur die
+  Streifen/Kacheln der TIFF-Datei, die den Ausschnitt berühren (DOP-Ausschnitt 60 × 60 m: wenige Millisekunden;
+  ganze Kachel: 0,6 s). Mehrere Dateien werden nebeneinandergesetzt (feinste Bildpunktgröße, nächster Bildpunkt);
+  Flächen ohne Bilddaten bleiben durchsichtig. Über 64 Mio. Bildpunkte wird ganzzahlig gröber abgetastet (Hinweis im Fenster).
+- Anzeige: verkleinerte Vorschau als Textur (höchstens 4096 Bildpunkte Seitenlänge bzw. die Grenze der Grafikkarte),
+  gezeichnet wird nur der sichtbare Teil unter dem Modell. Beim Vergleichen immer; mit „auch bei der Modellerstellung
+  anzeigen“ in allen Phasen. Das Bild gehört zur Sitzung, nicht zum Projekt (nicht in PDF/DXF/Übersichtskarte).
+- Bedienfeld rechts neben den Zoom-Werkzeugen (nur bei geladenem Bild): Augensymbol ein/aus, Schieberegler
+  „Bild“ = Transparenz des Bildes und „Modell“ = Transparenz aller Modelldaten (Höhenfarben, Linien, Punkte,
+  Vergleichsdarstellung) in %, 0 % = deckend. Die Modelltransparenz wirkt nur, solange das Bild gezeigt wird. Beide
+  Werte und der Schalter werden in den Einstellungen gespeichert (Vorgabe Bild 0 %, Modell 40 %).
+- „Als GeoTIFF speichern…“: der geladene Ausschnitt in voller Auflösung als RGB-GeoTIFF (Deflate) mit
+  ModelPixelScale, Tiepoint (Bildecke) und den GeoKeys der Quelle (Bezugssystem, Rastertyp auf „Fläche“ gesetzt),
+  dazu eine Weltdatei .tfw; Bildpunkte ohne Bilddaten werden weiß. Das Quellbild kann nicht überschrieben werden.
+
+### DXF-Zeichnung als eigene Ebene mit Unterlayern (neu in 0.7.5, Module `dxf_layer.rs`, `app/dxf_ui.rs`)
+- Befehl „DXF-Zeichnung (Layer)“ unter Daten → Einlesen und Vergleichen → Hintergrund. Die Datei wird im Hintergrund
+  gelesen (ASCII-DXF; UTF-8, sonst Codepage 1252; binäre DXF werden abgelehnt). Übernommen werden LINE,
+  LWPOLYLINE/POLYLINE (Bogensegmente über die Ausbuchtung als Linienzug in 5°-Schritten), CIRCLE, ARC, ELLIPSE,
+  SPLINE (Linienzug durch Stütz-, sonst Kontrollpunkte), POINT, TEXT, ATTRIB (sichtbare), MTEXT (ohne
+  Formatierungen), SOLID/TRACE (Fläche), 3DFACE (Umriss), HATCH (Umrandungen aus Polylinien oder Kanten; bei
+  Vollschraffur die äußere Umrandung als Fläche, Löcher werden nicht ausgespart) und INSERT (Blöcke aufgelöst, auch
+  verschachtelt bis Tiefe 8, mit Basispunkt, Skalierung, Drehung und Reihen/Spalten; Elemente auf Layer 0 erben den
+  Layer der Einfügung, Farbe „VonBlock“ die Farbe der Einfügung). Nicht gelesene Typen werden mit Anzahl gemeldet.
+- Farben: ACI aus Element bzw. Layer (VonLayer), Echtfarbe (420) geht vor; ACI 7 wird schwarz gezeichnet. Layer, die
+  in der DXF ausgeschaltet sind (negative Farbe), sind zu Beginn aus.
+- Ausschnitt wie bei XYZ und Hintergrundbild (ganze Zeichnung, Projektbereich mit Rand, Koordinatenfenster der
+  Parameter, eigene Koordinaten). Zuschnitt: Linienzüge nach Liang-Barsky in Teilstücke, Flächen nach
+  Sutherland-Hodgman (neu trianguliert), Kreise/Bögen ganz innen bleiben Kreise/Bögen, angeschnittene werden
+  Linienzüge, Punkte und Texte bleiben, wenn ihr Einfügepunkt innen liegt. Der Ausschnitt kann ohne erneutes Lesen
+  mit anderem Fenster neu übernommen werden.
+- Seitenleiste „Darstellung“: Ebene „DXF: <Datei>“ (an/aus) mit allen belegten DXF-Layern als Unterlayer
+  (Farbfeld, an/aus, „alle“/„keine“). Gezeichnet wird über dem Modell (Linien 1,2 px, Flächen mit 45 % Deckkraft,
+  Texte maßstäblich ab 4 px Höhe). Die Zeichnung gehört zur Sitzung, nicht zum Projekt.
+- „Als DXF speichern…“: DXF R12 (ASCII) mit Layertabelle; Linienzüge als POLYLINE, Kreise, Bögen, Punkte und Texte
+  bleiben erhalten (MTEXT als TEXT je Zeile), Flächen werden SOLID-Dreiecke. Wahlweise nur eingeschaltete
+  Unterlayer. Die eingelesene Datei kann nicht überschrieben werden.

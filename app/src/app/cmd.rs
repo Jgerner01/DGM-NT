@@ -28,6 +28,7 @@ commands! {
     GeotiffToGm1, "data.geotiff", "raster-import";
     XyzToGm1, "data.xyz", "xyz-import";
     DxfAddZ, "data.dxf.addz", "dxf-z";
+    DxfLayer, "data.dxf.layer", "dxf-layer";
     PointsRead, "data.points.read", "import";
     OriginalReload, "data.original.reload", "reload";
     SaveNow, "data.save", "save";
@@ -85,6 +86,7 @@ commands! {
     CmpVolume, "cmp.volume", "cutfill";
     CmpDiff, "cmp.diff", "diff";
     CmpSave, "cmp.save", "diff-save";
+    CmpBackground, "cmp.background", "ortho";
     PrintPdf, "out.pdf.print", "pdf";
     DxfScreen, "out.dxf.screen", "dxf";
     DxfPlan, "out.dxf.plan", "dxf";
@@ -144,8 +146,8 @@ impl DgmApp {
         let need_model = if !proj { need_project } else { Avail::Off(texts::t("req.model")) };
         let need_second = if !model { need_model } else { Avail::Off(texts::t("req.second")) };
         match c {
-            ProjectOpen | PointsOpen | GeotiffToGm1 | XyzToGm1 | Settings | Help | About | Update | Exit | Search | Layers | ZoomIn | ZoomOut | ZoomFit | ZoomRect | Pan => {
-                if self.job.is_some() && matches!(c, ProjectOpen | PointsOpen | GeotiffToGm1 | XyzToGm1) {
+            ProjectOpen | PointsOpen | GeotiffToGm1 | XyzToGm1 | CmpBackground | DxfLayer | Settings | Help | About | Update | Exit | Search | Layers | ZoomIn | ZoomOut | ZoomFit | ZoomRect | Pan => {
+                if self.job.is_some() && matches!(c, ProjectOpen | PointsOpen | GeotiffToGm1 | XyzToGm1 | DxfLayer) {
                     Avail::Off(texts::t("req.busy"))
                 } else {
                     Avail::Ok
@@ -248,6 +250,8 @@ impl DgmApp {
             HeightAdjust => self.ed.height.is_some(),
             Versions => self.vs.open,
             XyzToGm1 => self.xyz.is_some(),
+            CmpBackground => self.bg.form.is_some(),
+            DxfLayer => self.dxl.form.is_some(),
             TriToggle => self.tool == Tool::TriToggle,
             TriFlip => self.tool == Tool::TriFlip,
             TriCreate => self.tool == Tool::TriCreate,
@@ -318,6 +322,8 @@ impl DgmApp {
             }
             GeotiffToGm1 => self.geotiff_to_gm1(),
             XyzToGm1 => self.open_xyz(),
+            CmpBackground => self.open_bg(),
+            DxfLayer => self.open_dxf_layer(),
             DxfAddZ => self.dxfz.open = true,
             PointsRead | OriginalReload => self.confirm = Some(Confirm::ReloadOriginal),
             SaveNow => {
