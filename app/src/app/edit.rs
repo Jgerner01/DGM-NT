@@ -815,7 +815,7 @@ impl DgmApp {
                 Some("versionen") => self.open_versions(),
                 Some(h) if h.starts_with("xyz:") => self.open_xyz_with(vec![PathBuf::from(&h[4..])]),
                 Some(h) if h.starts_with("bg:") => self.test_background(PathBuf::from(&h[3..])),
-                Some(h) if h.starts_with("dxfl:") => self.open_dxf_layer_with(PathBuf::from(&h[5..]), true),
+                Some(h) if h.starts_with("dxfl:") => self.open_dxf_layer_with(PathBuf::from(&h[5..]), None, true),
                 _ => {}
             }
         }

@@ -1005,44 +1005,74 @@ pub fn clip(d: &Drawing, w: [f64; 4]) -> Drawing {
 
 // ---------------------------------------------------------------- Speichern
 
-/// Zeichnung als DXF (R12, ASCII) schreiben; `visible[i]` wählt die Layer. Kreise, Bögen und Texte
-/// bleiben erhalten, ausgefüllte Flächen werden zu Dreiecken (SOLID) mit ihrem Umriss.
-pub fn write(d: &Drawing, visible: &[bool], path: &Path) -> std::io::Result<usize> {
-    let used: Vec<usize> = (0..d.layers.len()).filter(|&i| visible.get(i).copied().unwrap_or(true) && d.layers[i].count > 0).collect();
-    let table: Vec<(String, i32)> = used.iter().map(|&i| (d.layers[i].name.clone(), d.layers[i].aci)).collect();
-    let mut w = DxfWriter::with_layers(&table);
+/// Zeichen, die in DXF-Layernamen nicht erlaubt sind
+const BAD_LAYER_CHARS: &[char] = &['<', '>', '/', '\\', '"', ':', ';', '?', '*', '|', '=', '`', ','];
+
+/// Layername für die Ausgabe, wahlweise mit Vorsatz (z. B. Dateiname), ohne unzulässige Zeichen
+fn out_layer_name(prefix: Option<&str>, name: &str) -> String {
+    let n = match prefix {
+        Some(p) => format!("{}-{}", p, name),
+        None => name.to_string(),
+    };
+    n.chars().map(|c| if BAD_LAYER_CHARS.contains(&c) { '_' } else { c }).collect()
+}
+
+/// Ausgabe-Layer (Name, ACI) der gewählten und belegten Layer
+pub fn layer_table(d: &Drawing, visible: &[bool], prefix: Option<&str>) -> Vec<(String, i32)> {
+    (0..d.layers.len())
+        .filter(|&i| visible.get(i).copied().unwrap_or(true) && d.layers[i].count > 0)
+        .map(|i| (out_layer_name(prefix, &d.layers[i].name), d.layers[i].aci))
+        .collect()
+}
+
+/// Elemente der gewählten Layer in einen DXF-Schreiber übernehmen. Mit `fills` werden gefüllte
+/// Flächen als SOLID-Dreiecke in ihrer Farbe geschrieben, sonst nur ihr Umriss als geschlossene Polylinie.
+pub fn write_into(w: &mut DxfWriter, d: &Drawing, visible: &[bool], fills: bool, prefix: Option<&str>) -> usize {
     let mut n = 0;
     for it in &d.items {
-        if !used.contains(&it.layer) {
+        if !visible.get(it.layer).copied().unwrap_or(true) {
             continue;
         }
-        let ln = &d.layers[it.layer].name;
+        let ln = out_layer_name(prefix, &d.layers[it.layer].name);
         let (aci, rgb) = (it.aci, it.rgb);
         match &it.geom {
             Geom::Poly { pts, closed } => {
                 let p3: Vec<[f64; 3]> = pts.iter().map(|p| [p[0], p[1], 0.0]).collect();
-                w.polyline_c(ln, aci, rgb, &p3, *closed);
+                w.polyline_c(&ln, aci, rgb, &p3, *closed);
             }
             Geom::Fill { pts, tris } => {
-                for t in tris {
-                    w.solid_c(ln, aci, rgb, pts[t[0]], pts[t[1]], pts[t[2]]);
+                if fills {
+                    for t in tris {
+                        w.solid_c(&ln, aci, rgb, pts[t[0]], pts[t[1]], pts[t[2]]);
+                    }
+                } else {
+                    let p3: Vec<[f64; 3]> = pts.iter().map(|p| [p[0], p[1], 0.0]).collect();
+                    w.polyline_c(&ln, aci, rgb, &p3, true);
                 }
             }
-            Geom::Circle { c, r } => w.circle_c(ln, aci, rgb, *c, *r),
-            Geom::Arc { c, r, a0, a1 } => w.arc_c(ln, aci, rgb, *c, *r, *a0, *a1),
-            Geom::Point(p) => w.point(ln, aci, [p[0], p[1], 0.0]),
+            Geom::Circle { c, r } => w.circle_c(&ln, aci, rgb, *c, *r),
+            Geom::Arc { c, r, a0, a1 } => w.arc_c(&ln, aci, rgb, *c, *r, *a0, *a1),
+            Geom::Point(p) => w.point(&ln, aci, [p[0], p[1], 0.0]),
             Geom::Text { pos, h, rot, ax, ay, text } => {
                 for (k, line) in text.lines().enumerate() {
                     // weitere Zeilen eines MTEXT unter die erste (Zeilenabstand 1,5 × Höhe)
                     let (s, c) = rot.to_radians().sin_cos();
                     let dy = k as f64 * h * 1.5;
                     let p = [pos[0] + s * dy, pos[1] - c * dy];
-                    w.text_c(ln, aci, rgb, p, *h, *rot, *ax, *ay, line);
+                    w.text_c(&ln, aci, rgb, p, *h, *rot, *ax, *ay, line);
                 }
             }
         }
         n += 1;
     }
+    n
+}
+
+/// Zeichnung als DXF (R12, ASCII) schreiben; `visible[i]` wählt die Layer. Kreise, Bögen und Texte
+/// bleiben erhalten; ausgefüllte Flächen werden mit `fills` zu farbigen SOLID-Dreiecken, sonst zum Umriss.
+pub fn write(d: &Drawing, visible: &[bool], fills: bool, path: &Path) -> std::io::Result<usize> {
+    let mut w = DxfWriter::with_layers(&layer_table(d, visible, None));
+    let n = write_into(&mut w, d, visible, fills, None);
     crate::files::write_text(path, &w.finish())?;
     Ok(n)
 }
@@ -1151,19 +1181,39 @@ mod tests {
     }
 
     #[test]
+    fn fills_are_written_as_coloured_solids_or_as_outline() {
+        let ents = "0\nHATCH\n8\nHaus\n62\n252\n2\nSOLID\n70\n1\n91\n1\n92\n2\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n97\n0\n";
+        let d = parse(&dxf("", "", ents)).unwrap();
+        let mut w = DxfWriter::with_layers(&layer_table(&d, &[true], Some("Plan")));
+        write_into(&mut w, &d, &[true], true, Some("Plan"));
+        let with = w.finish();
+        assert_eq!(with.matches("SOLID").count(), 2);
+        assert!(with.contains("Plan-Haus"));
+        assert!(with.contains("62\n252\n"));
+        let mut w = DxfWriter::with_layers(&layer_table(&d, &[true], None));
+        write_into(&mut w, &d, &[true], false, None);
+        let without = w.finish();
+        assert_eq!(without.matches("SOLID").count(), 0);
+        assert_eq!(without.matches("POLYLINE").count(), 1);
+        // die farbigen Flächen kommen beim Wiedereinlesen als Flächen zurück
+        let back = parse(with.as_bytes()).unwrap();
+        assert!(back.items.iter().all(|i| matches!(i.geom, Geom::Fill { .. }) && i.rgb == aci_rgb(252)));
+    }
+
+    #[test]
     fn written_dxf_reads_back() {
         let ents = "0\nLINE\n8\nA\n62\n1\n10\n0\n20\n0\n11\n10\n21\n0\n0\nARC\n8\nB\n10\n0\n20\n0\n40\n3\n50\n0\n51\n90\n0\nTEXT\n8\nB\n10\n1\n20\n1\n40\n2\n1\nÄnderung\n";
         let d = parse(&dxf("", "", ents)).unwrap();
         let dir = std::env::temp_dir().join(format!("dgmnt_dxflayer_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.dxf");
-        assert_eq!(write(&d, &[true, true], &p).unwrap(), 3);
+        assert_eq!(write(&d, &[true, true], true, &p).unwrap(), 3);
         let back = read(&p).unwrap();
         assert_eq!(back.items.len(), 3);
         assert!(matches!(back.items[1].geom, Geom::Arc { .. }));
         assert!(matches!(&back.items[2].geom, Geom::Text { text, .. } if text == "Änderung"));
         // nur Layer A
-        assert_eq!(write(&d, &[true, false], &p).unwrap(), 1);
+        assert_eq!(write(&d, &[true, false], true, &p).unwrap(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

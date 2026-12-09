@@ -13,6 +13,7 @@ mod versions_ui;
 mod xyz_ui;
 mod bg_ui;
 mod dxf_ui;
+mod layers_file;
 mod icons;
 mod shell;
 mod texts;
@@ -301,6 +302,10 @@ struct DxfState {
     /// Maßstabszahl für Schrift und Kreise (0 = Maßstabszahl Plott der Parameterdatei)
     scale: f64,
     fills: bool,
+    /// eingeschaltete DXF-Zeichnungen (Ebenen „DXF“) mitschreiben
+    drawings: bool,
+    /// deren Farbflächen als farbige SOLID mitschreiben (sonst Umriss)
+    drawing_fills: bool,
 }
 
 /// Nächster gebräuchlicher Maßstab (1:N) zu `n`.
@@ -560,6 +565,8 @@ pub struct DgmApp {
     bg: bg_ui::BgState,
     /// DXF-Zeichnung als eigene Ebene mit Unterlayern
     dxl: dxf_ui::DxfLayerState,
+    /// Ebenendatei im Projektordner (geladene Bilder und DXF-Zeichnungen)
+    lsync: layers_file::LayersSync,
     /// größte Texturseite der Grafikkarte
     max_texture_side: usize,
     confirm: Option<Confirm>,
@@ -626,7 +633,7 @@ impl DgmApp {
             cmp: Compare::default(),
             print: PrintState { open: false, landscape: true, strip: 60.0, scale_edit: 0.0 },
             print3d: Print3dState { open: false, landscape: true, strip: 60.0, scale_edit: 0.0 },
-            dxf: DxfState { open: false, scale: 0.0, fills: false },
+            dxf: DxfState { open: false, scale: 0.0, fills: false, drawings: true, drawing_fills: true },
             show_volume: false,
             volume_ref: 0.0,
             volume_res: None,
@@ -660,7 +667,8 @@ impl DgmApp {
             vs: Default::default(),
             xyz: None,
             bg: Default::default(),
-            dxl: dxf_ui::DxfLayerState { save_visible_only: true, ..Default::default() },
+            dxl: Default::default(),
+            lsync: Default::default(),
             max_texture_side: crate::ortho::PREVIEW_MAX_SIDE,
             confirm: None,
             blink: None,
@@ -1127,7 +1135,17 @@ impl DgmApp {
         let n = if self.dxf.scale > 0.0 { self.dxf.scale } else { pr.st.params.scale.max(1.0) };
         let params = pr.st.params.clone();
         let Some(sc) = self.export_scene(region, n, true, self.dxf.fills) else { return };
-        let text = export::to_dxf(&sc, &params, n);
+        let drawings = if self.dxf.drawings { self.dxf_layers_for_export(region) } else { Vec::new() };
+        let fills = self.dxf.drawing_fills;
+        let mut extra_layers = Vec::new();
+        for (d, vis, stem) in &drawings {
+            extra_layers.extend(crate::dxf_layer::layer_table(d, vis, Some(stem)));
+        }
+        let text = export::to_dxf_with(&sc, &params, n, None, &extra_layers, &mut |w| {
+            for (d, vis, stem) in &drawings {
+                crate::dxf_layer::write_into(w, d, vis, fills, Some(stem));
+            }
+        });
         self.status = match files::write_text(path, &text) {
             Ok(_) => format!("DXF geschrieben: {} ({} Elemente, Maßstab 1:{})", path.display(), sc.items.len(), group_thousands(n.round() as u64)),
             Err(e) => format!("DXF-Fehler: {}", e),
@@ -2161,7 +2179,17 @@ impl DgmApp {
                 ui.add(egui::DragValue::new(&mut self.dxf.scale).speed(10.0).range(0.0..=10_000_000.0));
             });
             ui.weak(format!("0 = Maßstabszahl Plott der Parameterdatei ({}). Schrifthöhen und Kreisradien gelten in mm auf dem Papier.", plot_scale));
-            ui.checkbox(&mut self.dxf.fills, "Farbflächen (Höhenfarben / Analyse) als SOLID mitschreiben");
+            ui.checkbox(&mut self.dxf.fills, "Farbflächen des Modells (Höhenfarben / Analyse) als SOLID mitschreiben");
+            let has_drawings = self.dxl.drawings.iter().any(|l| l.on);
+            ui.add_enabled_ui(has_drawings, |ui| {
+                ui.checkbox(&mut self.dxf.drawings, "eingelesene DXF-Zeichnungen mitschreiben (eingeschaltete Unterlayer)").on_hover_text("Jede Zeichnung bekommt eigene Layer „<Datei>-<Layer>“, zugeschnitten auf den sichtbaren Ausschnitt.");
+                ui.indent("dxf_drw", |ui| {
+                    ui.add_enabled(self.dxf.drawings, egui::Checkbox::new(&mut self.dxf.drawing_fills, "mit ihren Farbflächen (Schraffuren, Flächen) als farbige SOLID"));
+                });
+            });
+            if !has_drawings {
+                ui.weak("Keine DXF-Zeichnung eingeschaltet.");
+            }
             ui.separator();
             ui.strong("Ebenen im Export (wie in der Ansicht, gelten auch dort):");
             {
@@ -3810,6 +3838,7 @@ impl DgmApp {
             if changed_fill {
                 self.rebuild_fill();
             }
+            self.bg_side_panel(ui);
             self.dxf_layer_panel(ui);
             if table && self.project.is_some() {
                 self.open_point_table();
@@ -5214,6 +5243,7 @@ impl eframe::App for DgmApp {
         self.xyz_window_ui(&ctx);
         self.bg_window_ui(&ctx);
         self.dxf_layer_window(&ctx);
+        self.sync_layers_file(&ctx);
         self.notice_window(&ctx);
         self.dxfz_window(&ctx);
         self.job_window(&ctx);

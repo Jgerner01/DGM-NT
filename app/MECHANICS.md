@@ -368,7 +368,8 @@ Ebenenzuordnung (Index in Zeile 25–37): 1 Punktsymbole, 2 Gitter, 3 Punktnumme
   Flächen ohne Bilddaten bleiben durchsichtig. Über 64 Mio. Bildpunkte wird ganzzahlig gröber abgetastet (Hinweis im Fenster).
 - Anzeige: verkleinerte Vorschau als Textur (höchstens 4096 Bildpunkte Seitenlänge bzw. die Grenze der Grafikkarte),
   gezeichnet wird nur der sichtbare Teil unter dem Modell. Beim Vergleichen immer; mit „auch bei der Modellerstellung
-  anzeigen“ in allen Phasen. Das Bild gehört zur Sitzung, nicht zum Projekt (nicht in PDF/DXF/Übersichtskarte).
+  anzeigen“ in allen Phasen. Das Bild gehört nicht zum Modell (nicht in PDF/DXF/Übersichtskarte); seit 0.7.6 steht es in der
+  Ebenendatei des Ordners (siehe unten).
 - Bedienfeld rechts neben den Zoom-Werkzeugen (nur bei geladenem Bild): Augensymbol ein/aus, Schieberegler
   „Bild“ = Transparenz des Bildes und „Modell“ = Transparenz aller Modelldaten (Höhenfarben, Linien, Punkte,
   Vergleichsdarstellung) in %, 0 % = deckend. Die Modelltransparenz wirkt nur, solange das Bild gezeigt wird. Beide
@@ -395,7 +396,32 @@ Ebenenzuordnung (Index in Zeile 25–37): 1 Punktsymbole, 2 Gitter, 3 Punktnumme
   mit anderem Fenster neu übernommen werden.
 - Seitenleiste „Darstellung“: Ebene „DXF: <Datei>“ (an/aus) mit allen belegten DXF-Layern als Unterlayer
   (Farbfeld, an/aus, „alle“/„keine“). Gezeichnet wird über dem Modell (Linien 1,2 px, Flächen mit 45 % Deckkraft,
-  Texte maßstäblich ab 4 px Höhe). Die Zeichnung gehört zur Sitzung, nicht zum Projekt.
+  Texte maßstäblich ab 4 px Höhe). Die Zeichnung gehört nicht zum Modell; seit 0.7.6 steht sie in der Ebenendatei.
 - „Als DXF speichern…“: DXF R12 (ASCII) mit Layertabelle; Linienzüge als POLYLINE, Kreise, Bögen, Punkte und Texte
   bleiben erhalten (MTEXT als TEXT je Zeile), Flächen werden SOLID-Dreiecke. Wahlweise nur eingeschaltete
   Unterlayer. Die eingelesene Datei kann nicht überschrieben werden.
+
+### Mehrere Bilder und Zeichnungen, Ebenendatei, Farbflächen im DXF (neu in 0.7.6, Modul `app/layers_file.rs`)
+- **Bis zu 10 Hintergrundbilder:** jedes Laden („Bild hinzufügen“) legt ein weiteres Bild an (Name „Ordner/Datei“,
+  bei mehreren Kacheln mit Anzahl). Jedes Bild hat einen eigenen Schalter: im Fenster „Hintergrundbilder“, in der
+  Seitenleiste „Hintergrundbilder (n)“ und als nummerierte Knöpfe 1…n im Bedienfeld neben den Zoom-Werkzeugen.
+  Gezeichnet werden alle eingeschalteten Bilder in Ladereihenfolge (spätere liegen oben); die Schieberegler „Bild“
+  und „Modell“ gelten für alle. Je Bild „GeoTIFF speichern …“ und „Entfernen“.
+- **Bis zu 10 DXF-Zeichnungen:** jede mit eigenem Schalter („DXF: <Datei>“) und eigenen Unterlayern; je Zeichnung
+  „Ausschnitt …“ (neu übernehmen, ausgeschaltete Unterlayer bleiben aus), „Als DXF speichern …“ und „Entfernen“.
+- **Ebenendatei `DGM-NT-Ebenen.json`** im Ordner des Projekts (nicht an ein Modell gebunden, gilt für alle Projekte
+  dieses Ordners): je Bild die Quelldateien, der Ausschnitt und der Schalter; je Zeichnung Datei, Ausschnitt,
+  Schalter und die ausgeschalteten Unterlayer; dazu Bild- und Modelltransparenz und „auch bei der Modellerstellung“.
+  Pfade innerhalb des Ordners werden relativ gespeichert (der Ordner kann verschoben werden), andere absolut.
+  Geschrieben wird bei jeder Änderung (nicht während ein Schieber gezogen wird); ohne Ebenen und ohne vorhandene
+  Datei wird keine angelegt. Beim Öffnen eines Projekts in einem anderen Ordner werden die Ebenen aus dessen Datei im
+  Hintergrund wieder geladen; gibt es dort keine Datei, bleiben die geladenen Ebenen und werden dort gespeichert.
+  Nicht mehr lesbare Dateien werden in der Statuszeile gemeldet und bleiben in der Ebenendatei eingetragen.
+- **Farbflächen im DXF:** ja, R12 kennt gefüllte Flächen als SOLID (Drei-/Vierecke, im CAD gefüllt dargestellt) mit
+  ACI-Farbe (62) und Echtfarbe (420). Beim Speichern einer Zeichnung („Farbflächen (Schraffuren, Flächen)
+  mitspeichern“, Vorgabe an) wird jede Fläche als SOLID-Dreiecke in ihrer Farbe geschrieben, sonst nur als
+  geschlossene Umrisslinie.
+- **DXF-Export der Bildschirmdarstellung:** neue Schalter „eingelesene DXF-Zeichnungen mitschreiben (eingeschaltete
+  Unterlayer)“ und darunter „mit ihren Farbflächen … als farbige SOLID“ (beide Vorgabe an). Die Zeichnungen werden auf
+  den sichtbaren Ausschnitt zugeschnitten; ihre Layer heißen `<Dateiname>-<Layer>` (unzulässige Zeichen → `_`) und
+  stehen zusätzlich in der Layertabelle. Die Farbflächen des Modells (Höhenfarben/Analyse) bleiben ein eigener Schalter.

@@ -534,12 +534,19 @@ fn cad_to_aci(c: i32) -> i32 {
 }
 
 /// DXF aus der Szene: Maße in mm Papier × (N / 1000) = Meter, Ebenen und Farben aus der Parameterdatei.
+#[cfg(test)]
 pub fn to_dxf(sc: &Scene, p: &Params, scale_n: f64) -> String {
     to_dxf_styled(sc, p, scale_n, None)
 }
 
 /// Wie `to_dxf`; `text_style` = (Stilname, Schriftdatei) für alle Texte, z. B. die Normschrift.
 pub fn to_dxf_styled(sc: &Scene, p: &Params, scale_n: f64, text_style: Option<(&str, &str)>) -> String {
+    to_dxf_with(sc, p, scale_n, text_style, &[], &mut |_| {})
+}
+
+/// Wie `to_dxf_styled`, dazu weitere Layer (Name, ACI) und Elemente, die `extra` in den Schreiber
+/// schreibt (z. B. eingelesene DXF-Zeichnungen).
+pub fn to_dxf_with(sc: &Scene, p: &Params, scale_n: f64, text_style: Option<(&str, &str)>, extra_layers: &[(String, i32)], extra: &mut dyn FnMut(&mut DxfWriter)) -> String {
     let k = scale_n / 1000.0;
     let ln = |i: u8| p.layers[(i as usize).min(p.layers.len() - 1)].to_string();
     // Ebenentabelle: alle 13 CAD-Ebenen der Parameterdatei, Farbe nach dem Zweck der Ebene
@@ -549,6 +556,11 @@ pub fn to_dxf_styled(sc: &Scene, p: &Params, scale_n: f64, text_style: Option<(&
         let name = ln(i as u8);
         if !table.iter().any(|(n, _)| *n == name) {
             table.push((name, cad_to_aci(p.exp_colors[*s])));
+        }
+    }
+    for l in extra_layers {
+        if !table.iter().any(|(n, _)| *n == l.0) {
+            table.push(l.clone());
         }
     }
     let mut d = DxfWriter::with_layers(&table);
@@ -572,6 +584,7 @@ pub fn to_dxf_styled(sc: &Scene, p: &Params, scale_n: f64, text_style: Option<(&
             }
         }
     }
+    extra(&mut d);
     d.finish()
 }
 
